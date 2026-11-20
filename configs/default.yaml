@@ -14,7 +14,6 @@ env:
 
 data:
   shard_dir: data/shards
-  distill_ratio: 0.7        # 蒸馏数据 : 棋谱数据 ≈ 7:3
   augment_mask_ratio: 0.05  # Phase 2 训练时的随机 mask 增强
 
 phase1:
@@ -33,11 +32,6 @@ phase2:
   alpha_policy: 1.0
   beta_value: 0.5
   gamma_mask_aux: 0.1
-
-phase3:
-  games: 500
-  lr: 1.0e-5
-  temperature: 1.0
 
 mcts:
   c_puct: 1.5

@@ -4,21 +4,48 @@
 
 ## 结构
 
-- `env/` 棋盘环境（落子、胜负、禁手、渲染）
-- `model/` encoder 主干 + policy/value/mask 三头
-- `data/` 数据管线（随机局面、Gomocup 棋谱、Rapfi/alpha-beta 蒸馏）
-- `train/` 三阶段训练：masked-cell 预训练 → 决策预训练 → self-play（可选）
-- `eval/` 对弈评估与指标
-- `mcts/` 推理端 MCTS 增强
-- `configs/` 训练配置
+```
+├── env/        棋盘环境：15×15 落子/胜负/黑方禁手/终端渲染
+├── model/      8层 Transformer encoder + policy/value/mask 三头（25.69M）
+├── data/       数据管线：随机局面生成、npz 分片、Rapfi 引擎蒸馏自对弈
+├── train/      Phase1 masked-cell 预训练 → Phase2 决策蒸馏（KL+CE+value MSE）
+├── eval/       对弈评估（模型 vs 随机/启发式）与指标
+├── mcts/       推理端 PUCT MCTS 增强
+├── configs/    默认训练配置
+├── tests/      环境与禁手单测
+├── scripts/    人机对弈与对局预览（脚手架，见 INDEX.md）
+├── docs/       ISSUES / EXPERIMENTS / RAPFI 记录
+└── checkpoints/ 模型权重（git 忽略，另行分发）
+```
 
 ## 快速开始
 
 ```bash
 pip install -r requirements.txt
 python tests/test_board.py          # 环境单测
+python tests/test_forbidden.py      # 禁手单测
 python train/phase1_mask.py         # Phase 1 预训练
-python train/phase2_decision.py     # Phase 2 决策预训练（需先准备 data/shards/*.npz）
+python train/phase2_decision.py     # Phase 2 决策预训练（需 data/shards/*.npz）
 ```
 
-详细方案见 plan 文档。
+## 人机对弈
+
+```bash
+# 终端文本棋盘
+python scripts/play_human.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
+    --human black --mcts 200 --no-forbidden
+
+# 网页棋盘（浏览器打开 http://127.0.0.1:8000/）
+python scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
+    --mcts 200 --no-forbidden --port 8000
+```
+
+输入坐标 `行 列`（0–14），`u` 悔棋、`q` 认输；`--mcts 0` 为模型直出。
+
+## 训练路线与基座
+
+混合教师深度（6/8/10/12 各 80k）等比例增强数据训练，当前基座
+`phase2_mixed_aug_20261109.pt`（选定依据见 `docs/EXPERIMENTS.md`、
+`docs/ISSUES.md` ISSUE-007）。战术过采样实验已证明无棋力优势。
+
+详细方案与全部实验记录见 `docs/EXPERIMENTS.md`；文件清单见 `INDEX.md`。

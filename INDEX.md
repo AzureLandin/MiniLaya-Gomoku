@@ -29,7 +29,6 @@
 | `data/__init__.py` | 包标记 | ✅ 完成 |
 | `data/generator.py` | 随机合法局面生成（random_position）、mask_cells 均匀mask、mask_indices_priority 棋子优先mask（ISSUE-001修复） | ✅ 完成 |
 | `data/dataset.py` | GomokuDataset（npz 分片加载、四元组样本）+ save_shard 写分片 | ✅ 完成 |
-| `data/gomocup.py` | Gomocup 棋谱解析（.psq） | ⬜ 未实现（数据源未定） |
 | `data/teacher.py` | Rapfi 常驻进程与自对弈；深度配置一致性检查、逐次清表和超时失败处理；记录日志报告的搜索深度与耗时 | 🟡 深度混合数据生成中，协议及复现性仍需继续核验 |
 | `data/pregen.py` | 随机局面 / Rapfi 自对弈分片；深度模式记录深度上限、报告深度、耗时与开局标识，拒绝覆盖已有分片并跳过未完成对局 | 🟡 深度混合首批生成中，见 docs/EXPERIMENTS.md |
 
@@ -40,7 +39,6 @@
 | `train/__init__.py` | 包标记 | ✅ 完成 |
 | `train/phase1_mask.py` | Phase1 masked-cell 预训练：ShardsMaskDataset（棋子优先mask）/ OnlineMaskDataset 兜底；bf16训练循环；日志含 acc/acc_nonempty | ✅ 完成（ISSUE-001修复后位于远端训练中） |
 | `train/phase2_decision.py` | Phase2 决策预训练：KL蒸馏+CE+value MSE，legal mask，aux 项留了口子 | 🟡 骨架（aux mask 项未接、禁手mask未集成） |
-| `train/phase3_selfplay.py` | Phase3 self-play 价值迭代 | ⬜ 空壳（可选功能） |
 
 ### eval/ —— 评估
 
@@ -61,7 +59,7 @@
 
 | 文件 | 作用 | 状态 |
 |---|---|---|
-| `configs/default.yaml` | 全量默认配置（模型/环境/数据/三阶段/MCTS/评估） | ✅ 完成 |
+| `configs/default.yaml` | 全量默认配置（模型/环境/数据/Phase1-2/MCTS/评估） | ✅ 完成 |
 
 ### tests/
 
@@ -74,7 +72,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `docs/ISSUES.md` | 问题记录：现象/根因/解决方案（ISSUE-001、ISSUE-002） |
+| `docs/ISSUES.md` | 问题记录：现象/根因/解决方案（ISSUE-001~007） |
 | `docs/RAPFI.md` | Rapfi 接入记录：版本、远端机器、协议、YXNBEST 不可用于标签的实测结论、性能数据 |
 | `docs/EXPERIMENTS.md` | 规则学习递进方案（P0-P3）与实验组设计（E1-E7） |
 
