@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# 大文件：权重与数据分片（不入库，另行分发/保留远端）
+checkpoints/*.pt
+checkpoints/*.pth
+data/shards/
+
+# 训练日志与预览产物
+*.log
+checkpoints/*.png
+*.tensorboard
+runs/
+
+# 系统/编辑器
+.DS_Store
+.idea/
+.vscode/
