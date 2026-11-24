@@ -4,13 +4,27 @@
 
 ## 正式代码
 
-### env/ —— 五子棋环境
+### game/ —— 规则层（引擎核心）
+
+> 分层约定：`game/` 只依赖 numpy，**不 import torch、不进 HTTP**。
+> 模型、数据、评估、MCTS、前端都只能经由这里的公开 API 与棋局交互。
+
+| 文件 | 作用 | 状态 |
+|---|---|---|
+| `game/__init__.py` | 包标记 + 分层约定 | ✅ 完成 |
+| `game/constants.py` | `BOARD_SIZE`/`EMPTY`/`BLACK`/`WHITE`/`DIRS`，全项目唯一真源 | ✅ 完成 |
+| `game/forbidden.py` | 黑方禁手：长连/四四/三三（模拟落子几何判定） | ✅ 完成（6 项单测过） |
+| `game/rules.py` | `check_win`/`move_is_legal`/`legal_moves`/`legal_mask`/`opponent`；胜负与合法性唯一实现 | ✅ 完成 |
+| `game/state.py` | `GameState` 局面值对象（落子返回新状态）+ `MoveResult` 失败原因 | ✅ 完成 |
+| `game/game.py` | `Game` 对局门面：回合推进、悔棋、`result()`、`snapshot()` | ✅ 完成 |
+
+### env/ —— 环境（已降级为兼容层）
 
 | 文件 | 作用 | 状态 |
 |---|---|---|
 | `env/__init__.py` | 包标记 | ✅ 完成 |
-| `env/board.py` | 棋盘状态、落子、五连胜负判定、undo、legal_moves/legal_mask（已接禁手）、to_tensor | ✅ 完成（to_tensor 视角翻转待决策） |
-| `env/forbidden.py` | 黑方禁手判定：长连/四四/三三，模拟落子法；forbidden_mask 批量接口 | ✅ 完成（单测过；性能未优化） |
+| `env/board.py` | **兼容层**：重新导出 `BOARD_SIZE/EMPTY/BLACK/WHITE`，`GomokuBoard` = `game.Game` 子类；旧导入路径仍可用 | 🟡 待删除（step 2 后清） |
+| `env/forbidden.py` | **兼容层**：重新导出 `game.forbidden` 的禁手函数 | 🟡 待删除（step 2 后清） |
 | `env/render.py` | 终端文本棋盘（可用）；render_image 图片渲染（视觉扩展预留，未实现） | 🟡 部分 |
 
 ### model/ —— 模型
@@ -30,7 +44,7 @@
 | `data/generator.py` | 随机合法局面生成（random_position）、mask_cells 均匀mask、mask_indices_priority 棋子优先mask（ISSUE-001修复） | ✅ 完成 |
 | `data/dataset.py` | GomokuDataset（npz 分片加载、四元组样本）+ save_shard 写分片 | ✅ 完成 |
 | `data/teacher.py` | Rapfi 常驻进程与自对弈；深度配置一致性检查、逐次清表和超时失败处理；记录日志报告的搜索深度与耗时 | 🟡 深度混合数据生成中，协议及复现性仍需继续核验 |
-| `data/pregen.py` | 随机局面 / Rapfi 自对弈分片；深度模式记录深度上限、报告深度、耗时与开局标识，拒绝覆盖已有分片并跳过未完成对局 | 🟡 深度混合首批生成中，见 docs/EXPERIMENTS.md |
+| `data/pregen.py` | 随机局面 / Rapfi 自对弈分片；深度模式记录深度上限、报告深度、耗时与开局标识，拒绝覆盖已有分片并跳过未完成对局；`win_points` 成五标签走 `game.rules` | 🟡 深度混合首批生成中，见 docs/EXPERIMENTS.md |
 
 ### train/ —— 训练
 
@@ -45,7 +59,7 @@
 | 文件 | 作用 | 状态 |
 |---|---|---|
 | `eval/__init__.py` | 包标记 | ✅ 完成 |
-| `eval/arena.py` | 对弈评估：model vs random/启发式/引擎；model_move、play_match | ✅ 完成（启发式对手未实现） |
+| `eval/arena.py` | 对弈评估：model vs random/启发式；model_move、play_match（胜负判定走 `game.rules`） | ✅ 完成 |
 | `eval/metrics.py` | top1_agreement、value_mse 指标 | ✅ 完成 |
 
 ### mcts/ —— 推理端搜索
@@ -53,7 +67,7 @@
 | 文件 | 作用 | 状态 |
 |---|---|---|
 | `mcts/__init__.py` | 包标记 | ✅ 完成 |
-| `mcts/search.py` | PUCT MCTS：惰性子节点、leaf 用模型 value 评估、根节点用含禁手合法掩码；`search()` / `best_move()` | ✅ 完成（200模拟≈1.2s/步） |
+| `mcts/search.py` | PUCT MCTS：惰性子节点、leaf 用模型 value 评估、根节点用含禁手合法掩码；成五判定走 `game.rules`；`search()` / `best_move()` | ✅ 完成（200模拟≈1.2s/步） |
 
 ### configs/
 
@@ -65,14 +79,15 @@
 
 | 文件 | 作用 | 状态 |
 |---|---|---|
-| `tests/test_board.py` | 环境单测：胜负/undo/legal_mask（5项，全过） | ✅ 完成 |
+| `tests/test_board.py` | 环境单测：胜负/undo/legal_mask（5项，全过；现测试兼容层 `GomokuBoard`） | ✅ 完成 |
 | `tests/test_forbidden.py` | 禁手单测：长连/四四/三三/死三/五连优先/正常点（6项，全过） | ✅ 完成 |
+| `tests/test_rules.py` | 规则层回归：黄金轨迹 sha1（重构前基线）、check_win/legal_moves 对齐冻结 oracle、Game 流程与悔棋、快照（16项，全过） | ✅ 完成 |
 
 ### docs/
 
 | 文件 | 作用 |
 |---|---|
-| `docs/ISSUES.md` | 问题记录：现象/根因/解决方案（ISSUE-001~007） |
+| `docs/ISSUES.md` | 问题记录：现象/根因/解决方案（ISSUE-001~008；ISSUE-008 为引擎分层重构） |
 | `docs/RAPFI.md` | Rapfi 接入记录：版本、远端机器、协议、YXNBEST 不可用于标签的实测结论、性能数据 |
 | `docs/EXPERIMENTS.md` | 规则学习递进方案（P0-P3）与实验组设计（E1-E7） |
 

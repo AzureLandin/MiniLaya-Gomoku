@@ -428,3 +428,59 @@ policy_logits = policy_logits.masked_fill(~legal_mask, -1e4)
 
 softmax 后同样约等于 0（相对其他 logits 差 1e4，float32 下指数下溢），
 但不产生 inf/nan。已在 Phase 2 训练中验证 loss 正常下降。
+
+---
+
+## ISSUE-008：棋局引擎缺层，规则与对局流程散落在调用方
+
+**发现日期**：2026-11-24
+**状态**：🟡 step 1 已修复（规则层落地）；step 2 待做（Player 与前端）
+
+### 现象
+
+- 胜负判定有 4 份副本：`env/board.py:_check_win`、`mcts/search.py:_is_win`、
+  `data/teacher.py:_is_win`、`data/pregen.py:win_points`（另有禁手侧的 `_run_through`）。
+- 对局主循环有 4 份：`eval/arena.py:play_match`、`scripts/play_human.py`、
+  `scripts/web_play.py:State`、`data/teacher.py:selfplay_game`。
+- 同一个"非法落子"在三处语义不同：arena 里 `break` 当作对局结束，
+  CLI/网页里让玩家重试。
+- `mcts/search.py` 自带一套棋盘与胜负判定，树内只用 `board == EMPTY` 判合法，
+  子树里黑方可以下禁手点，只有根节点用 `env.legal_mask()` —— 规则已经漂移。
+- `eval/arena.py` 以 `GomokuBoard._check_win(env, r, c)` 无绑定调用私有方法。
+- `mcts/search.py` 从 `data.dataset` 取 `to_perspective`，推理侧依赖训练数据包。
+- `winner = 3`（禁手判负）这个哨兵值全项目没有任何写入点，但 `is_game_over`
+  与 `play` 都按它设计过，禁手到底是"拒绝落子"还是"判负"没有定论。
+
+### 根因
+
+只有"棋盘类"，没有"规则层"和"对局层"。规则住在被所有人 import 的
+`env/board.py` 里，但"谁走、轮到谁、悔棋退几手、终局怎么算"没有归属，
+每个前端各自实现一遍。
+
+### 解决方案（step 1，已完成）
+
+1. 新建 `game/` 规则层，只依赖 numpy：
+   - `game/constants.py`：棋盘常量唯一真源
+   - `game/rules.py`：`check_win` / `move_is_legal` / `legal_moves` / `legal_mask`
+   - `game/forbidden.py`：禁手判定从 `env/` 迁入
+   - `game/state.py`：`GameState` 值对象，`play()` 返回 `MoveResult`（含失败原因）
+   - `game/game.py`：`Game` 对局门面（回合推进、`undo(plies)`、`result()`、`snapshot()`）
+2. 四处胜负判定统一到 `game.rules.check_win`；`legal_moves` 保持行优先顺序，
+   随机对局仍可复现。
+3. 冻结基线后再迁移：迁移前用旧 `GomokuBoard` 生成 6 条黄金轨迹 sha1
+   （3 个无禁手种子 × 完整对局、3 个禁手种子 × 40 手），迁移后逐手一致，
+   见 `tests/test_rules.py`。
+4. `env/board.py` / `env/forbidden.py` 降级为兼容层（`GomokuBoard = Game` 子类）。
+5. 禁手语义明确为"拒绝落子"，`winner=3` 废弃；判负变体留给上层裁决。
+6. 顺手修掉 `check_win` 在空格上可能误报（整行同色 0 时）的问题；
+   `play()` 增加越界拒绝（旧实现会被 numpy 负索引静默吞掉）。
+
+### 遗留（step 2）
+
+- `Player` 协议：统一 `choose(state) -> Move`，收掉 `model_move`/`best_move`/
+  `heuristic_move`/`random_move` 四种签名。
+- 前端拆分：`web_play.py` 的 HTML/JS 独立成静态文件，API 只依赖 `game` + `Player`；
+  共享 `State` 加锁。
+- `to_perspective` 从 `data.dataset` 迁到 `model/`（模型输入契约）。
+- `GomokuBoard` 兼容层删除，`mcts` 直接复用 `GameState`。
+

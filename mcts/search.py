@@ -14,28 +14,11 @@
 import numpy as np
 import torch
 
-from env.board import BOARD_SIZE, EMPTY
+from game.constants import BOARD_SIZE, EMPTY
+from game.rules import check_win
 from data.dataset import to_perspective
 
 N_CELLS = BOARD_SIZE * BOARD_SIZE
-DIRS = ((0, 1), (1, 0), (1, 1), (1, -1))
-
-
-def _is_win(board, r, c):
-    """board[r,c] 落子后是否成五。"""
-    color = board[r, c]
-    for dr, dc in DIRS:
-        n = 1
-        for sign in (1, -1):
-            rr, cc = r + dr * sign, c + dc * sign
-            while (0 <= rr < BOARD_SIZE and 0 <= cc < BOARD_SIZE
-                   and board[rr, cc] == color):
-                n += 1
-                rr += dr * sign
-                cc += dc * sign
-        if n >= 5:
-            return True
-    return False
 
 
 class MCTSNode:
@@ -74,7 +57,7 @@ class MCTSNode:
         r, c = divmod(action, BOARD_SIZE)
         board = self.board.copy()
         board[r, c] = self.player
-        if _is_win(board, r, c):
+        if check_win(board, r, c):
             node = MCTSNode(board, 3 - self.player, prior=self.priors[action],
                             terminal=True, terminal_value=-1.0)
         else:

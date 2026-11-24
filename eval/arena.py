@@ -2,7 +2,9 @@
 import numpy as np
 import torch
 
-from env.board import GomokuBoard, BOARD_SIZE, BLACK, WHITE
+from game.constants import BOARD_SIZE, EMPTY, BLACK, WHITE
+from game.game import Game
+from game.rules import check_win
 from data.dataset import to_perspective
 
 
@@ -83,7 +85,7 @@ def heuristic_move(env):
     # 1. 直接取胜
     for r, c in moves:
         board[r, c] = me
-        win = GomokuBoard._check_win(env, r, c)
+        win = check_win(board, r, c)
         board[r, c] = 0
         if win:
             return (r, c)
@@ -91,7 +93,7 @@ def heuristic_move(env):
     # 2. 堵对手的成五点
     for r, c in moves:
         board[r, c] = opp
-        win = GomokuBoard._check_win(env, r, c)
+        win = check_win(board, r, c)
         board[r, c] = 0
         if win:
             return (r, c)
@@ -113,7 +115,7 @@ def play_match(model, device, opponent="random", n_games=100, model_first=True):
     rng = np.random.default_rng()
     wins = draws = 0
     for _ in range(n_games):
-        env = GomokuBoard()
+        env = Game()
         model_color = BLACK if model_first else WHITE
         while not env.is_game_over():
             if env.current_player == model_color:

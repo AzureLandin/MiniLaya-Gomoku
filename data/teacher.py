@@ -19,7 +19,8 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from env.board import BOARD_SIZE, EMPTY, BLACK, WHITE
+from game.constants import BOARD_SIZE, EMPTY, BLACK, WHITE
+from game.rules import check_win
 
 Move = Tuple[int, int]
 Stone = Tuple[Move, int]          # ((row, col), color)
@@ -440,7 +441,7 @@ class RapfiTeacher:
             board[r, c] = color
             stones.append(((r, c), color))
             moves.append((r, c))
-            if _is_win(board, r, c):
+            if check_win(board, r, c):
                 winner = color
                 termination = "win"
                 break
@@ -477,18 +478,3 @@ class RapfiTeacher:
 
     def __exit__(self, *exc):
         self.close()
-
-
-def _is_win(board: np.ndarray, r: int, c: int) -> bool:
-    color = int(board[r, c])
-    for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
-        n = 1
-        for sign in (1, -1):
-            rr, cc = r + dr * sign, c + dc * sign
-            while 0 <= rr < BOARD_SIZE and 0 <= cc < BOARD_SIZE and board[rr, cc] == color:
-                n += 1
-                rr += dr * sign
-                cc += dc * sign
-        if n >= 5:
-            return True
-    return False

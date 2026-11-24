@@ -5,18 +5,21 @@
 ## 结构
 
 ```
-├── env/        棋盘环境：15×15 落子/胜负/黑方禁手/终端渲染
+├── game/       规则层：常量、胜负/禁手/合法点、GameState、Game（唯一真源，无 torch）
+├── env/        兼容层（GomokuBoard = game.Game）+ 终端渲染
 ├── model/      8层 Transformer encoder + policy/value/mask 三头（25.69M）
 ├── data/       数据管线：随机局面生成、npz 分片、Rapfi 引擎蒸馏自对弈
 ├── train/      Phase1 masked-cell 预训练 → Phase2 决策蒸馏（KL+CE+value MSE）
 ├── eval/       对弈评估（模型 vs 随机/启发式）与指标
 ├── mcts/       推理端 PUCT MCTS 增强
 ├── configs/    默认训练配置
-├── tests/      环境与禁手单测
+├── tests/      规则回归、环境与禁手单测
 ├── scripts/    人机对弈与对局预览（脚手架，见 INDEX.md）
 ├── docs/       ISSUES / EXPERIMENTS / RAPFI 记录
 └── checkpoints/ 模型权重（git 忽略，另行分发）
 ```
+
+规则只在 `game/` 里实现一次；`env/`、`mcts/`、`data/`、`eval/` 都从 `game.rules` 取胜负与合法性判定。
 
 ## 快速开始
 

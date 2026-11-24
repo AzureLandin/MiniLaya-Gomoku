@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 
 from data.generator import random_position
+from game.constants import BOARD_SIZE, EMPTY
+from game.rules import check_win
 
 DEFAULT_ENGINE = "/root/rapfi/pbrain-rapfi-linux-clang-avx2"
 DEFAULT_CWD = "/root/rapfi"
@@ -109,25 +111,15 @@ def win_points(board, color):
 
     纯规则计算，不需要引擎；成本远小于一次引擎搜索。
     """
-    from env.board import BOARD_SIZE
     out = np.zeros(BOARD_SIZE * BOARD_SIZE, dtype=bool)
-    dirs = ((0, 1), (1, 0), (1, 1), (1, -1))
     for r in range(BOARD_SIZE):
         for c in range(BOARD_SIZE):
-            if board[r, c] != 0:
+            if board[r, c] != EMPTY:
                 continue
-            for dr, dc in dirs:
-                n = 1
-                for sign in (1, -1):
-                    rr, cc = r + dr * sign, c + dc * sign
-                    while (0 <= rr < BOARD_SIZE and 0 <= cc < BOARD_SIZE
-                           and board[rr, cc] == color):
-                        n += 1
-                        rr += dr * sign
-                        cc += dc * sign
-                if n >= 5:
-                    out[r * BOARD_SIZE + c] = True
-                    break
+            board[r, c] = color
+            if check_win(board, r, c):
+                out[r * BOARD_SIZE + c] = True
+            board[r, c] = EMPTY
     return out
 
 
@@ -284,7 +276,6 @@ def pregen_selfplay(n_games, shard_size, out_dir, workers=16, max_moves=80,
 
 def structure_stats(shard_dir):
     """结构统计：已落子格子的相邻已落子格中同色比例（随机走子约 0.5）。"""
-    from env.board import BOARD_SIZE
     boards = np.concatenate([np.load(p)["boards"] for p in sorted(Path(shard_dir).glob("*.npz"))])
     same = tot = 0
     for b in boards:
