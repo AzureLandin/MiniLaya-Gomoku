@@ -69,3 +69,4 @@ python scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
 `docs/ISSUES.md` ISSUE-007）。战术过采样实验已证明无棋力优势。
 
 详细方案与全部实验记录见 `docs/EXPERIMENTS.md`；文件清单见 `INDEX.md`。
+接手/交接说明见 `docs/HANDOFF.md`（含远端状态、待办与工作约定）。
