@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader
 
 from model.agent import GomokuAgent
 from data.dataset import GomokuDataset
-from env.board import BOARD_SIZE, EMPTY
+from game.constants import BOARD_SIZE, EMPTY
 
 ALPHA, BETA, GAMMA = 1.0, 0.5, 0.1
 

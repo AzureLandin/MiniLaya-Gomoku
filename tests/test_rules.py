@@ -1,4 +1,4 @@
-"""规则层回归测试：锁住迁移前 env/board.py 的行为。
+"""规则层回归测试：锁住 step 1 迁移前旧引擎的行为。
 
 黄金轨迹的 sha1 是在重构前用旧 GomokuBoard 跑出来的，本文件要求新的
 game.Game / game.GameState 逐手完全一致（棋盘字节 + 每步 行棋方/胜负/手数）。
@@ -87,11 +87,6 @@ def _check_golden(factory):
 
 def test_golden_trace_game():
     _check_golden(Game)
-
-
-def test_golden_trace_legacy_shim():
-    from env.board import GomokuBoard
-    _check_golden(GomokuBoard)
 
 
 # ---------- 规则 ----------
@@ -225,6 +220,17 @@ def test_game_undo_restores():
     assert g.current_player == BLACK and len(g.move_history) == 8
     g.undo(2)
     assert len(g.move_history) == 6 and g.current_player == BLACK
+
+
+def test_game_undo_to_player():
+    g = Game(use_forbidden=False)
+    g.play(7, 7)      # 黑
+    g.play(0, 0)      # 白
+    assert g.current_player == BLACK
+    assert g.undo_to(BLACK) == 2 and len(g.move_history) == 0
+    g.play(7, 7)
+    assert g.current_player == WHITE
+    assert g.undo_to(BLACK) == 1 and len(g.move_history) == 0
 
 
 def test_game_draw_detection():

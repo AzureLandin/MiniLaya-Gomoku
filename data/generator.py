@@ -1,7 +1,8 @@
 """随机合法局面生成器：Phase 1 数据源 + 数据增强。"""
 import numpy as np
 
-from env.board import GomokuBoard, BOARD_SIZE, EMPTY
+from game.constants import BOARD_SIZE, EMPTY
+from game.game import Game
 
 
 def random_position(min_moves=1, max_moves=80, rng=None):
@@ -10,18 +11,18 @@ def random_position(min_moves=1, max_moves=80, rng=None):
     注意：会在一方获胜时提前停止并回退最后一手（保证局面未终局）。
     """
     rng = rng or np.random.default_rng()
-    env = GomokuBoard(use_forbidden=False)   # Phase 1 随机局面暂不判禁手
+    game = Game(use_forbidden=False)   # Phase 1 随机局面暂不判禁手
     n = rng.integers(min_moves, max_moves + 1)
     for _ in range(n):
-        moves = env.legal_moves()
+        moves = game.legal_moves()
         if not moves:
             break
         r, c = moves[rng.integers(len(moves))]
-        env.play(r, c)
-        if env.is_game_over():
-            env.undo()   # 回退制胜一手，保证局面可继续
+        game.play(r, c)
+        if game.is_game_over():
+            game.undo()   # 回退制胜一手，保证局面可继续
             break
-    return env.board.copy(), env.current_player
+    return game.board.copy(), game.current_player
 
 
 def random_positions_batch(n, **kw):

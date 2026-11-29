@@ -1,153 +1,85 @@
-"""【脚手架 / 临时脚本】网页人机对弈：浏览器棋盘点击落子 vs 选定 checkpoint。
+"""【脚手架 / 临时脚本】网页人机对弈服务。
 
-用途：直观体验基座模型棋力。Python 起本地 HTTP 服务，前端 Canvas 棋盘，
-点击交叉点落子，后端用模型直出或 MCTS 应招。
-非正式代码，验证完可删除 / 并入正式入口。
+只做三件事：加载权重、构造 Player、把 HTTP 请求转成对局动作。
+规则与流程在 game/，走子在 player/，HTML/CSS/JS 在 web/ 静态文件里。
 
-用法（远端 /root/gomoku）：
-    source /opt/dtk/env.sh
-    python3 scripts/web_play.py \
-        --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
+本地：
+    python3 scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
         --mcts 200 --no-forbidden --port 8000
-
-本地浏览器（SSH 端口转发后）：
-    ssh -L 8000:127.0.0.1:8000 <远端>  # 已在跑则跳过
-    打开 http://127.0.0.1:8000/
+    浏览器打开 http://127.0.0.1:8000/
+远端：先 ssh -L 8000:127.0.0.1:8000 <远端>，再打开同一网址。
 """
 import argparse
 import json
 import sys
-import time
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from env.board import GomokuBoard, BOARD_SIZE, BLACK, WHITE
+from game.constants import BLACK, WHITE
+from game.game import Game
 from model.agent import GomokuAgent
-from eval.arena import model_move
-from mcts.search import MCTS
+from player import ModelPlayer, MCTSPlayer
 
-HTML = """<!doctype html>
-<html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>五子棋人机对弈</title>
-<style>
-  body{font-family:system-ui,sans-serif;background:#f3efe6;margin:0;
-       display:flex;flex-direction:column;align-items:center;padding:16px}
-  h1{font-size:18px;margin:4px 0 12px}
-  #bar{display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap;justify-content:center}
-  #status{font-size:14px;min-height:20px}
-  button{padding:6px 14px;font-size:14px;border-radius:6px;border:1px solid #999;
-         background:#fff;cursor:pointer}
-  button:disabled{opacity:.4;cursor:default}
-  canvas{background:#e8c98f;border-radius:6px;box-shadow:0 2px 8px #0002;touch-action:none}
-  .opt{font-size:13px}
-</style></head><body>
-<h1>五子棋 · 人机对弈</h1>
-<div id="bar">
-  <span class="opt">我执
-    <select id="side"><option value="1">黑(先)</option><option value="2">白(后)</option></select></span>
-  <button id="restart">重开</button>
-  <button id="undo">悔棋</button>
-  <span id="thinking"></span>
-</div>
-<div id="status">点击交叉点落子</div>
-<canvas id="bd" width="600" height="600"></canvas>
-<script>
-const N=15, CELL=38, PAD=30, W=PAD*2+CELL*(N-1);
-const cv=document.getElementById('bd'), ctx=cv.getContext('2d');
-cv.width=W; cv.height=W;
-let board=Array.from({length:N},()=>Array(N).fill(0));
-let human=1, over=false, busy=false;
-const statusEl=document.getElementById('status'), thinkEl=document.getElementById('thinking');
-
-function draw(){
-  ctx.clearRect(0,0,W,W);
-  ctx.strokeStyle='#5b4636'; ctx.lineWidth=1;
-  for(let i=0;i<N;i++){const p=PAD+i*CELL;
-    ctx.beginPath();ctx.moveTo(PAD,p);ctx.lineTo(W-PAD,p);ctx.stroke();
-    ctx.beginPath();ctx.moveTo(p,PAD);ctx.lineTo(p,W-PAD);ctx.stroke();}
-  // 星位
-  [[3,3],[3,11],[11,3],[11,11],[7,7]].forEach(([r,c])=>{
-    ctx.fillStyle='#5b4636';ctx.beginPath();
-    ctx.arc(PAD+c*CELL,PAD+r*CELL,3.5,0,7);ctx.fill();});
-  for(let r=0;r<N;r++)for(let c=0;c<N;c++){const v=board[r][c];if(!v)continue;
-    const x=PAD+c*CELL,y=PAD+r*CELL;
-    ctx.beginPath();ctx.arc(x,y,CELL*0.42,0,7);
-    ctx.fillStyle=v==1?'#202020':'#f5f5f5';ctx.fill();
-    ctx.strokeStyle=v==1?'#000':'#888';ctx.stroke();}
-}
-function xy(e){const b=cv.getBoundingClientRect();
-  const x=(e.clientX-b.left)*W/b.width, y=(e.clientY-b.top)*W/b.height;
-  return [Math.round((y-PAD)/CELL), Math.round((x-PAD)/CELL)];}
-async function post(url,body){const r=await fetch(url,{method:'POST',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
-  return r.json();}
-async function refresh(){const s=await (await fetch('/api/state')).json();
-  board=s.board; over=s.over; draw();
-  statusEl.textContent=s.msg; }
-async function aiIfNeeded(){const s=await (await fetch('/api/state')).json();
-  if(s.over||s.current==human)return;
-  busy=true; thinkEl.textContent='AI 思考中…';
-  const r=await post('/api/ai_move'); busy=false; thinkEl.textContent='';
-  board=r.board; over=r.over; draw();
-  statusEl.textContent=r.msg; }
-cv.addEventListener('click',async e=>{
-  if(over||busy)return;
-  const [r,c]=xy(e);
-  if(r<0||r>=N||c<0||c>=N||board[r][c]!=0)return;
-  const s=await (await fetch('/api/state')).json();
-  if(s.current!=human)return;
-  const res=await post('/api/play',{r,c});
-  if(!res.ok){statusEl.textContent=res.msg||'非法落子';return;}
-  board=res.board; over=res.over; draw(); statusEl.textContent=res.msg;
-  if(!over) aiIfNeeded();});
-document.getElementById('restart').onclick=async()=>{
-  human=+document.getElementById('side').value;
-  await post('/api/reset',{human}); over=false; await refresh(); aiIfNeeded();};
-document.getElementById('undo').onclick=async()=>{
-  if(busy)return; await post('/api/undo'); await refresh();};
-(async()=>{await post('/api/reset',{human}); await refresh(); aiIfNeeded();})();
-</script></body></html>"""
-
-WINNER_TXT = {0: "进行中", 1: "黑胜", 2: "白胜", 3: "黑禁手判负"}
+STATIC = Path(__file__).resolve().parent / "web"
+WINNER_TXT = {BLACK: "黑胜", WHITE: "白胜"}
 
 
-class State:
-    def __init__(self, model, device, mcts, use_forbidden):
-        self.model, self.device, self.mcts = model, device, mcts
+class Session:
+    """一个共享对局。所有访问由外部 RLock 串行化（含多秒的 MCTS）。"""
+
+    def __init__(self, model, device, mcts, cpuct, use_forbidden):
+        self.model, self.device = model, device
+        self.mcts, self.cpuct = mcts, cpuct
         self.use_forbidden = use_forbidden
-        self.env = GomokuBoard(use_forbidden=use_forbidden)
+        self.game = Game(use_forbidden=use_forbidden)
         self.human = BLACK
+        self.ai = (MCTSPlayer(model, device, n_simulations=mcts, c_puct=cpuct)
+                   if mcts > 0 else ModelPlayer(model, device))
+        self.ai.color = WHITE
 
     def reset(self, human):
-        self.env = GomokuBoard(use_forbidden=self.use_forbidden)
+        self.game = Game(use_forbidden=self.use_forbidden)
         self.human = human
+        self.ai.color = WHITE if human == BLACK else BLACK
 
     def msg(self):
-        w = self.env.winner
-        if w in (BLACK, WHITE):
-            return ("你赢了！" if w == self.human else "AI 胜") + f" ({WINNER_TXT[w]})"
-        if self.env.is_game_over():
+        winner = self.game.winner
+        if winner in (BLACK, WHITE):
+            return ("你赢了！" if winner == self.human else "AI 胜") \
+                + f" ({WINNER_TXT[winner]})"
+        if self.game.is_game_over():
             return "平局"
-        return ("你执" + ("黑" if self.human == BLACK else "白")
-                + "，" + ("该你走" if self.env.current_player == self.human else "AI 走"))
+        return ("你执" + ("黑" if self.human == BLACK else "白") + "，"
+                + ("该你走" if self.game.current_player == self.human else "AI 走"))
 
     def snapshot(self):
-        return {"board": self.env.board.tolist(),
-                "current": int(self.env.current_player),
-                "winner": int(self.env.winner),
-                "over": bool(self.env.is_game_over()),
-                "msg": self.msg()}
+        return {**self.game.snapshot(), "msg": self.msg(), "human": self.human}
+
+    def human_play(self, r, c):
+        if self.game.is_game_over() or self.game.current_player != self.human:
+            return False
+        return self.game.play(r, c)
+
+    def ai_move(self):
+        if self.game.is_game_over() or self.game.current_player == self.human:
+            return False
+        move = self.ai.choose(self.game.state)
+        if move is None or not self.game.play(*move):
+            return False
+        return True
+
+    def undo(self):
+        return self.game.undo_to(self.human)
 
 
-def make_handler(state):
+def make_handler(session, lock):
     class H(BaseHTTPRequestHandler):
-        def log_message(self, *a):  # 静音
+        def log_message(self, *args):
             pass
 
         def _send(self, obj, code=200, ctype="application/json"):
@@ -159,69 +91,77 @@ def make_handler(state):
             self.wfile.write(body)
 
         def _body(self):
-            n = int(self.headers.get("Content-Length", 0))
-            return json.loads(self.rfile.read(n) or b"{}")
+            length = int(self.headers.get("Content-Length", 0))
+            return json.loads(self.rfile.read(length) or b"{}")
+
+        def _static(self, name, ctype):
+            path = STATIC / name
+            if path.is_file():
+                self._send(path.read_bytes(), ctype=ctype)
+            else:
+                self._send(b"not found", code=404, ctype="text/plain; charset=utf-8")
 
         def do_GET(self):
-            if self.path == "/":
-                self._send(HTML.encode(), ctype="text/html; charset=utf-8")
-            elif self.path == "/api/state":
-                self._send(state.snapshot())
-            else:
-                self._send({"ok": False}, 404)
+            path = self.path.split("?")[0]
+            if path == "/":
+                return self._static("index.html", "text/html; charset=utf-8")
+            if path == "/app.js":
+                return self._static("app.js", "application/javascript; charset=utf-8")
+            if path == "/style.css":
+                return self._static("style.css", "text/css; charset=utf-8")
+            if path == "/api/state":
+                with lock:
+                    snap = session.snapshot()
+                return self._send(snap)
+            self._send({"ok": False}, code=404)
 
         def do_POST(self):
-            b = self._body()
-            if self.path == "/api/reset":
-                state.reset(int(b.get("human", BLACK)))
-                self._send({"ok": True})
-            elif self.path == "/api/play":
-                if state.env.is_game_over():
-                    self._send({"ok": False, "msg": "对局已结束", **state.snapshot()})
-                    return
-                ok = state.env.play(int(b["r"]), int(b["c"]))
-                self._send({"ok": ok, "msg": state.msg() if ok else "非法落子",
-                            **state.snapshot()})
-            elif self.path == "/api/ai_move":
-                if not state.env.is_game_over():
-                    with torch.inference_mode():
-                        mv = (state.mcts.best_move(state.env) if state.mcts
-                              else model_move(state.model, state.env, state.device))
-                    if mv is not None:
-                        state.env.play(*mv)
-                self._send(state.snapshot())
-            elif self.path == "/api/undo":
-                for _ in range(2):
-                    if state.env.move_history:
-                        state.env.undo()
-                self._send(state.snapshot())
-            else:
-                self._send({"ok": False}, 404)
+            path = self.path.split("?")[0]
+            body = self._body()
+            with lock:
+                if path == "/api/reset":
+                    session.reset(int(body.get("human", BLACK)))
+                    out = {"ok": True}
+                elif path == "/api/play":
+                    ok = session.human_play(int(body["r"]), int(body["c"]))
+                    out = {"ok": ok, "msg": session.msg() if ok else "非法落子"}
+                elif path == "/api/ai_move":
+                    out = {"ok": session.ai_move()}
+                elif path == "/api/undo":
+                    out = {"ok": True, "undone": session.undo()}
+                else:
+                    return self._send({"ok": False}, code=404)
+                out.update(session.snapshot())
+            self._send(out)
+
     return H
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default="checkpoints/phase2_mixed_aug_20261109.pt")
-    ap.add_argument("--mcts", type=int, default=0)
+    ap.add_argument("--mcts", type=int, default=0, help="0=模型直出")
     ap.add_argument("--cpuct", type=float, default=1.5)
     ap.add_argument("--no-forbidden", action="store_true")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    a = ap.parse_args()
+    args = ap.parse_args()
 
-    model = GomokuAgent().to(a.device)
-    model.load_state_dict(torch.load(a.ckpt, map_location=a.device, weights_only=True))
+    model = GomokuAgent().to(args.device)
+    model.load_state_dict(
+        torch.load(args.ckpt, map_location=args.device, weights_only=True))
     model.eval()
-    mcts = MCTS(model, a.device, n_simulations=a.mcts, c_puct=a.cpuct) if a.mcts > 0 else None
-    state = State(model, a.device, mcts, use_forbidden=not a.no_forbidden)
+    session = Session(model, args.device, args.mcts, args.cpuct,
+                      use_forbidden=not args.no_forbidden)
 
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(state))
-    print(f"模型 {a.ckpt} | AI " + (f"MCTS {a.mcts}" if mcts else "直出")
-          + (" | 无禁手" if a.no_forbidden else " | 含禁手"))
-    print(f"打开 http://{a.host}:{a.port}/ 开始（远端请做端口转发 ssh -L {a.port}:127.0.0.1:{a.port}）")
-    srv.serve_forever()
+    lock = threading.RLock()
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(session, lock))
+    print("模型", args.ckpt, "| AI", (f"MCTS {args.mcts}" if args.mcts else "直出"),
+          "|", ("无禁手" if args.no_forbidden else "含禁手"))
+    print(f"打开 http://{args.host}:{args.port}/ 开始"
+          f"（远端请 ssh -L {args.port}:127.0.0.1:{args.port}）")
+    server.serve_forever()
 
 
 if __name__ == "__main__":

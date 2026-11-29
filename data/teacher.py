@@ -5,7 +5,7 @@
 坐标约定：引擎使用 0 基坐标 (x, y)，且与我们的 board[row, col] 一一对应，
 即发送 "row,col"、接收 "row,col"。
 
-颜色约定：1 = 黑，2 = 白（与 env.board 一致）。
+颜色约定：1 = 黑，2 = 白（与 game.constants 一致）。
 """
 import os
 import queue

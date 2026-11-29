@@ -10,33 +10,10 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from env.board import BLACK, WHITE, EMPTY
+from game.constants import BLACK, WHITE, EMPTY
+from model.transform import side_to_move, to_perspective  # noqa: F401  兼容旧导入路径
 
 SOURCE_GAME, SOURCE_ENGINE, SOURCE_SELFPLAY = 0, 1, 2
-
-
-def side_to_move(board: np.ndarray) -> int:
-    """由子数推断行棋方：黑先，双方交替，黑子数 = 白子数则为黑方走。"""
-    n_black = int((board == BLACK).sum())
-    n_white = int((board == WHITE).sum())
-    return BLACK if n_black == n_white else WHITE
-
-
-def to_perspective(board: np.ndarray, player: int = None) -> np.ndarray:
-    """视角归一化（ISSUE-003）：把棋盘转成「我方=1，对方=2」。
-
-    - 黑方走：保持不变
-    - 白方走：1 与 2 互换
-    空点保持 0；MASK(3) 也保持 3。
-    """
-    if player is None:
-        player = side_to_move(board)
-    if player == BLACK:
-        return board
-    out = board.copy()
-    out[board == BLACK] = WHITE
-    out[board == WHITE] = BLACK
-    return out
 
 
 def apply_symmetry(board: np.ndarray, k: int, flip: bool) -> np.ndarray:

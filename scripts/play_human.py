@@ -1,7 +1,6 @@
-"""【脚手架 / 临时脚本】终端人机对弈：人 vs 选定 checkpoint 模型。
+"""【脚手架 / 临时脚本】终端人机对弈：人 vs 任意 Player。
 
-用途：直观体验当前基座（phase2_mixed_aug_20261109.pt）棋力，支持直接出子或 MCTS。
-非正式代码，验证完可删除 / 并入正式入口。
+只依赖 game.Game + player.Player，对局流程与规则都不在本文件里。
 
 用法（远端 /root/gomoku）：
     source /opt/dtk/env.sh
@@ -16,24 +15,17 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from env.board import GomokuBoard, BOARD_SIZE, BLACK, WHITE
+from game.constants import BLACK, WHITE
+from game.game import Game
 from env.render import render_text
 from model.agent import GomokuAgent
-from eval.arena import model_move
-from mcts.search import MCTS
+from player import ModelPlayer, MCTSPlayer, HumanPlayer, UndoRequested, QuitRequested
 
 NAME = {BLACK: "黑(X)", WHITE: "白(O)"}
-
-
-def ai_move(model, mcts, env, device):
-    if mcts is not None:
-        return mcts.best_move(env)
-    return model_move(model, env, device)
 
 
 def main():
@@ -50,52 +42,49 @@ def main():
     model = GomokuAgent().to(device)
     model.load_state_dict(torch.load(a.ckpt, map_location=device, weights_only=True))
     model.eval()
-    mcts = MCTS(model, device, n_simulations=a.mcts, c_puct=a.cpuct) if a.mcts > 0 else None
 
-    human = BLACK if a.human == "black" else WHITE
-    env = GomokuBoard(use_forbidden=not a.no_forbidden)
+    ai = (MCTSPlayer(model, device, n_simulations=a.mcts, c_puct=a.cpuct)
+          if a.mcts > 0 else ModelPlayer(model, device))
+    human = HumanPlayer()
 
-    print(f"模型 {a.ckpt} | 你执{NAME[human]} | AI "
-          + (f"MCTS {a.mcts} 次模拟" if mcts else "直接出子")
+    human_color = BLACK if a.human == "black" else WHITE
+    ai.color = WHITE if human_color == BLACK else BLACK
+    human.color = human_color
+    game = Game(use_forbidden=not a.no_forbidden)
+
+    print(f"模型 {a.ckpt} | 你执{NAME[human_color]} | AI "
+          + (f"MCTS {a.mcts} 次模拟" if a.mcts > 0 else "直接出子")
           + (" | 无禁手" if a.no_forbidden else " | 含禁手"))
     print("输入: 行 列 (0-14)，如 '7 7'；u=悔棋  q=认输\n")
 
-    while not env.is_game_over():
-        print(render_text(env.board))
-        cur = env.current_player
-        if cur == human:
-            raw = input(f"\n{NAME[cur]} 该你走 > ").strip().lower()
-            if raw == "q":
+    while not game.is_game_over():
+        print(render_text(game.board))
+        if game.current_player == human_color:
+            try:
+                move = human.choose(game.state)
+            except UndoRequested:
+                n = game.undo_to(human_color)
+                print(f"\n已回退 {n} 手\n")
+                continue
+            except QuitRequested:
                 print("认输，AI 胜。")
                 return
-            if raw == "u":
-                # 撤销人+AI 各一步
-                for _ in range(2):
-                    if env.move_history:
-                        env.undo()
-                continue
-            try:
-                r, c = map(int, raw.split())
-            except ValueError:
-                print("格式错误，请输入 '行 列'")
-                continue
-            if not env.play(r, c):
-                print("非法落子（占用/越界/禁手），重试")
+            except ValueError as exc:
+                print(exc)
                 continue
         else:
-            t = time.monotonic()
-            with torch.inference_mode():
-                mv = ai_move(model, mcts, env, device)
-            dt = time.monotonic() - t
-            if mv is None or not env.play(*mv):
-                print("AI 返回非法落子，对局终止")
-                return
-            print(f"\nAI({NAME[cur]}) 走 {mv[0]} {mv[1]}  用时 {dt:.2f}s\n")
+            begun = time.monotonic()
+            move = ai.choose(game.state)
+            print(f"\nAI({NAME[game.current_player]}) 走 {move[0]} {move[1]}  "
+                  f"用时 {time.monotonic() - begun:.2f}s\n")
+        if not game.play(*move):
+            print("落子失败，对局终止")
+            return
 
-    print(render_text(env.board))
-    w = env.winner
-    if w in (BLACK, WHITE):
-        print(("你赢了！" if w == human else "AI 胜") + f"  ({NAME[w]})")
+    print(render_text(game.board))
+    winner = game.winner
+    if winner in (BLACK, WHITE):
+        print(("你赢了！" if winner == human_color else "AI 胜") + f"  ({NAME[winner]})")
     else:
         print("平局")
 

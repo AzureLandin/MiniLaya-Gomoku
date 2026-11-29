@@ -1,6 +1,6 @@
 """棋盘渲染：终端文本输出 + 图片输出（为视觉输入扩展预留）。"""
 import numpy as np
-from env.board import BOARD_SIZE, EMPTY, BLACK, WHITE
+from game.constants import BOARD_SIZE, EMPTY, BLACK, WHITE
 
 SYMBOLS = {EMPTY: ".", BLACK: "X", WHITE: "O"}
 

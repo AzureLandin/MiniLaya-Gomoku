@@ -434,7 +434,7 @@ softmax 后同样约等于 0（相对其他 logits 差 1e4，float32 下指数�
 ## ISSUE-008：棋局引擎缺层，规则与对局流程散落在调用方
 
 **发现日期**：2026-11-24
-**状态**：🟡 step 1 已修复（规则层落地）；step 2 待做（Player 与前端）
+**状态**：✅ step 1 + step 2 均已修复并验证（2026-11-29）
 
 ### 现象
 
@@ -475,12 +475,22 @@ softmax 后同样约等于 0（相对其他 logits 差 1e4，float32 下指数�
 6. 顺手修掉 `check_win` 在空格上可能误报（整行同色 0 时）的问题；
    `play()` 增加越界拒绝（旧实现会被 numpy 负索引静默吞掉）。
 
-### 遗留（step 2）
+### step 2（已完成，2026-11-29）
 
-- `Player` 协议：统一 `choose(state) -> Move`，收掉 `model_move`/`best_move`/
-  `heuristic_move`/`random_move` 四种签名。
-- 前端拆分：`web_play.py` 的 HTML/JS 独立成静态文件，API 只依赖 `game` + `Player`；
-  共享 `State` 加锁。
-- `to_perspective` 从 `data.dataset` 迁到 `model/`（模型输入契约）。
-- `GomokuBoard` 兼容层删除，`mcts` 直接复用 `GameState`。
+1. `player/` 统一协议 `Player.choose(GameState) -> (row, col)`：
+   模型直出 / MCTS / 启发式 / 随机 / 人五种走子方同一签名。
+   `eval/arena.py` 缩成 `play_match(black: Player, white: Player)`，不再 import torch。
+2. `model/transform.py` 接管 `to_perspective` / `encode(state)`（模型输入契约）；
+   `data.dataset` 只保留兼容再导出，推理侧不再依赖训练数据管线。
+3. MCTS 节点直接持有 `GameState`，树内复用正式规则。
+   **行为变化**：此前子树只用 `board == EMPTY` 判合法，黑方可在树内下禁手点；
+   现在含禁手模式全程拒绝禁手。无禁手模式的走子与耗时不变。
+4. 网页服务拆成 `scripts/web_play.py`（HTTP + 加载权重 + 构造 Player）
+   与 `scripts/web/{index.html,app.js,style.css}`（静态资源）。
+   共享对局用 `threading.RLock` 串行化所有请求，含多秒的 MCTS。
+5. 删除 `env/board.py`、`env/forbidden.py` 兼容层；
+   `Game.undo_to(player)` 统一 CLI/网页的"回退到人类待走"语义
+   （旧实现无条件退 2 手）。
+6. `GomokuBoard` 黄金轨迹仍由 `tests/test_rules.py` 用 `Game` 复跑，逐手一致；
+   全套单测 27 项（16 + 5 + 6）通过；网页 API、静态文件、MCTS 均已冒烟。
 

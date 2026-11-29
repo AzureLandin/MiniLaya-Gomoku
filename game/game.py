@@ -70,6 +70,17 @@ class Game:
         for _ in range(max(0, plies)):
             self._state = self._state.undo()
 
+    def undo_to(self, player):
+        """回退到指定玩家待走的状态（人机悔棋用）。
+
+        当前轮到 player：退 2 手（AI + 人）；否则退 1 手（人刚走完）。
+        返回实际回退手数。
+        """
+        n = len(self._state.history)
+        plies = min(2 if self._state.player == player else 1, n)
+        self.undo(plies)
+        return plies
+
     def copy(self):
         new = type(self)(self._state.use_forbidden)
         new._state = self._state.copy()

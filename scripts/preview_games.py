@@ -16,7 +16,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from env.board import GomokuBoard, BOARD_SIZE, EMPTY, BLACK, WHITE
+from game.constants import BOARD_SIZE, EMPTY, BLACK, WHITE
+from game.game import Game
 
 BG = "#e8c98f"
 LINE = "#5b4636"
@@ -42,21 +43,21 @@ def draw(ax, board, title):
 
 def play_random(rng, record_at=None):
     """随机下完一局（无禁手，保证能结束），返回 (board, winner, frames)。"""
-    env = GomokuBoard(use_forbidden=False)
+    game = Game(use_forbidden=False)
     frames = []
     record_at = record_at or []
     snap = set(record_at)
     step = 0
-    while not env.is_game_over():
-        moves = env.legal_moves()
+    while not game.is_game_over():
+        moves = game.legal_moves()
         if not moves:
             break
         r, c = moves[rng.integers(len(moves))]
-        env.play(r, c)
-        step = len(env.move_history)
+        game.play(r, c)
+        step = len(game.move_history)
         if step in snap:
-            frames.append((env.board.copy(), f"move {step}"))
-    return env.board.copy(), env.winner, frames
+            frames.append((game.board.copy(), f"move {step}"))
+    return game.board.copy(), game.winner, frames
 
 
 def main(n_games, out):

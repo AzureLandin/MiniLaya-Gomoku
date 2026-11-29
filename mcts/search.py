@@ -1,43 +1,43 @@
 """推理端 MCTS：模型 policy 当先验（PUCT），value 当叶子评估。
 
 只用于推理增强，不参与训练（区别于 AlphaZero 训练端 MCTS）。
-规则正确性由代码保证：落子合法性、成五判定都在树内检查。
+规则由 game/ 提供：节点直接持有 GameState，树内也走正式规则（含禁手），
+不再自带第二套棋盘与胜负判定。
 
 效率设计：子节点惰性创建——展开时只记录先验和合法动作，
-被选中时才真正建节点、拷贝棋盘，避免每次展开都建 225 个子节点。
+被选中时才真正建节点，避免每次展开都建 225 个子节点。
 
 用法：
     mcts = MCTS(model, device, n_simulations=200)
-    probs = mcts.search(env)          # 225 维访问次数分布
-    move = probs.argmax()
+    probs = mcts.search(game.state)      # 225 维访问次数分布
+    move = mcts.best_move(game.state)
 """
 import numpy as np
 import torch
 
 from game.constants import BOARD_SIZE, EMPTY
-from game.rules import check_win
-from data.dataset import to_perspective
+from game.state import GameState
+from model.transform import encode
 
 N_CELLS = BOARD_SIZE * BOARD_SIZE
 
 
 class MCTSNode:
-    """局面节点。
+    """局面节点，持有 GameState（值对象）。
 
     visits / value_sum 以「该节点行棋方」视角记账，Q = value_sum / visits。
     children 惰性创建：只有在被选中时才生成对应节点。
     """
 
-    __slots__ = ("prior", "visits", "value_sum", "board", "player",
-                 "priors", "legal_idx", "children",
-                 "terminal", "terminal_value", "expanded")
+    __slots__ = ("prior", "visits", "value_sum", "state", "priors",
+                 "legal_idx", "children", "terminal", "terminal_value", "expanded")
 
-    def __init__(self, board, player, prior=1.0, terminal=False, terminal_value=0.0):
+    def __init__(self, state: GameState, prior=1.0, terminal=False,
+                 terminal_value=0.0):
         self.prior = prior
         self.visits = 0
         self.value_sum = 0.0
-        self.board = board
-        self.player = player
+        self.state = state
         self.priors = None          # [225] 先验，expand 后填充
         self.legal_idx = None       # [K] 合法动作
         self.children = {}          # action -> MCTSNode（惰性）
@@ -50,18 +50,22 @@ class MCTSNode:
         return self.value_sum / self.visits if self.visits else 0.0
 
     def child(self, action):
-        """按需创建子节点。"""
+        """按需创建子节点，规则判定复用 GameState.play。"""
         node = self.children.get(action)
         if node is not None:
             return node
         r, c = divmod(action, BOARD_SIZE)
-        board = self.board.copy()
-        board[r, c] = self.player
-        if check_win(board, r, c):
-            node = MCTSNode(board, 3 - self.player, prior=self.priors[action],
-                            terminal=True, terminal_value=-1.0)
+        result = self.state.play(r, c)
+        prior = self.priors[action]
+        if result.ok:
+            state = result.state
+            won = state.winner != EMPTY
+            node = MCTSNode(state, prior=prior, terminal=won or state.is_over(),
+                            terminal_value=-1.0 if won else 0.0)
         else:
-            node = MCTSNode(board, 3 - self.player, prior=self.priors[action])
+            # 合法动作列表与规则不一致才会走到这里：当作和棋叶，不扩散非法手
+            node = MCTSNode(self.state, prior=prior, terminal=True,
+                            terminal_value=0.0)
         self.children[action] = node
         return node
 
@@ -80,23 +84,21 @@ class MCTS:
     # ---------- 内部 ----------
 
     def _evaluate(self, node, legal_mask=None):
-        """模型前向：返回 (先验[225], value)。value 是 node.player 视角。"""
-        pb = to_perspective(node.board, node.player)
-        x = torch.from_numpy(pb.astype(np.int64))[None].to(self.device)
-        if legal_mask is None:
-            legal_mask = (pb.reshape(-1) == EMPTY)
-        lm = torch.from_numpy(legal_mask[None]).to(self.device)
+        """模型前向：返回 (先验[225], value)。value 是 node.state.player 视角。"""
+        board, lm = encode(node.state, legal_mask)
+        board = board.to(self.device)
+        lm = lm.to(self.device)
         with torch.no_grad():
-            logits, value, _ = self.model(x, legal_mask=lm)
+            logits, value, _ = self.model(board, legal_mask=lm)
         priors = torch.softmax(logits, dim=-1)[0].cpu().numpy().astype(np.float64)
         return priors, float(value.item())
 
     def _expand(self, node, legal_mask=None):
         """展开节点：记录先验与合法动作，返回该节点价值。"""
-        priors, value = self._evaluate(node, legal_mask=legal_mask)
-        legal = (legal_mask if legal_mask is not None
-                 else node.board.reshape(-1) == EMPTY)
-        idx = np.nonzero(legal)[0]
+        if legal_mask is None:
+            legal_mask = node.state.legal_mask()
+        priors, value = self._evaluate(node, legal_mask)
+        idx = np.nonzero(legal_mask)[0]
         if len(idx) == 0:
             node.terminal = True
             node.terminal_value = 0.0
@@ -132,11 +134,10 @@ class MCTS:
 
     # ---------- 对外 ----------
 
-    def search(self, env, temperature=0.0):
-        """搜索并返回 225 维访问分布（归一化）。env 需处于可落子状态。"""
-        root = MCTSNode(env.board.copy(), env.current_player)
-        # 根节点用含禁手的合法掩码
-        self._expand(root, legal_mask=env.legal_mask())
+    def search(self, state: GameState, temperature=0.0):
+        """搜索并返回 225 维访问分布（归一化）。state 需处于可落子状态。"""
+        root = MCTSNode(state)
+        self._expand(root)
         if root.terminal or root.legal_idx is None:
             return np.zeros(N_CELLS, dtype=np.float32)
 
@@ -172,6 +173,6 @@ class MCTS:
         v = visits ** (1.0 / temperature)
         return (v / v.sum()).astype(np.float32)
 
-    def best_move(self, env, temperature=0.0):
-        probs = self.search(env, temperature)
+    def best_move(self, state: GameState, temperature=0.0):
+        probs = self.search(state, temperature)
         return divmod(int(probs.argmax()), BOARD_SIZE)
