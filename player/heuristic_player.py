@@ -50,7 +50,8 @@ class HeuristicPlayer(Player):
     name = "heuristic"
 
     def choose(self, state):
-        board = state.board
+        # 试探性落子只在副本上做，不改写 GameState（它是可共享的值对象）
+        board = state.board.copy()
         me = state.player
         opp = 3 - me
         moves = _candidates(state)

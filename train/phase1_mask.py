@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from model.agent import GomokuAgent
 from data.generator import random_position, mask_cells, mask_indices_priority
-from data.dataset import to_perspective
+from model.transform import to_perspective
 
 
 class OnlineMaskDataset(Dataset):

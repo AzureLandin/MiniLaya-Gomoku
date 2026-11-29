@@ -492,5 +492,9 @@ softmax 后同样约等于 0（相对其他 logits 差 1e4，float32 下指数�
    `Game.undo_to(player)` 统一 CLI/网页的"回退到人类待走"语义
    （旧实现无条件退 2 手）。
 6. `GomokuBoard` 黄金轨迹仍由 `tests/test_rules.py` 用 `Game` 复跑，逐手一致；
-   全套单测 27 项（16 + 5 + 6）通过；网页 API、静态文件、MCTS 均已冒烟。
+   网页 API、静态文件、MCTS 均冒烟通过。
+7. 收尾（同日）：补 `tests/test_players.py`（Player 协议、`play_match`）
+   与 `tests/test_mcts.py`（树内禁手排除、无禁手对照），用 stub 模型不加载权重；
+   `train/phase1_mask.py` 改从 `model.transform` 导入；`HeuristicPlayer` 改为在
+   `board.copy()` 上试探，不再改写 `GameState`。全套 38 项单测通过。
 

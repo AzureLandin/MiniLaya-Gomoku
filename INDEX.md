@@ -95,6 +95,8 @@
 | `tests/test_board.py` | 引擎单测：胜负/undo/legal_mask（5项，全过） | ✅ 完成 |
 | `tests/test_forbidden.py` | 禁手单测：长连/四四/三三/死三/五连优先/正常点（6项，全过） | ✅ 完成 |
 | `tests/test_rules.py` | 规则层回归：黄金轨迹 sha1（重构前基线）、check_win/legal_moves 对齐冻结 oracle、Game 流程/悔棋/快照（16项，全过） | ✅ 完成 |
+| `tests/test_players.py` | Player 协议与 `play_match` 单测（stub 模型，不加载权重）：统一签名、启发式取胜/堵棋、人类控制异常、可复现（6项，全过） | ✅ 完成 |
+| `tests/test_mcts.py` | MCTS 规则回归：树内排除禁手点、搜索分布、无禁手对照、best_move 合法（stub 模型，5项，全过） | ✅ 完成 |
 
 ### docs/
 
@@ -128,7 +130,7 @@
 
 - 运行环境：`~/miniconda3/envs/qwen-jev/bin/python`（torch 2.6.0+cu124，CUDA 可用）
 - GPU：RTX 4060 Laptop 8G（非 4090；batch 已按 8G 调小）
-- 测试命令：`~/miniconda3/envs/qwen-jev/bin/python tests/test_rules.py`、`tests/test_board.py`、`tests/test_forbidden.py`
+- 测试命令：`~/miniconda3/envs/qwen-jev/bin/python tests/test_rules.py`、`tests/test_board.py`、`tests/test_forbidden.py`、`tests/test_players.py`、`tests/test_mcts.py`（全套 38 项）
 
 ## 图例
 
