@@ -58,6 +58,10 @@ python scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
 
 权重文件不入库（`.gitignore` 排除），用 `huggingface_hub` 或浏览器下载后放到 `checkpoints/`。
 
+## 许可证
+
+代码与模型权重均采用 [CC BY-NC 4.0](LICENSE)：仅限非商业使用，使用时需署名 AzureLandin；商业用途需另行取得授权。
+
 ## 训练路线与基座
 
 混合教师深度（6/8/10/12 各 80k）等比例增强数据训练，当前基座
