@@ -48,6 +48,16 @@ python scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
 
 输入坐标 `行 列`（0–14），`u` 悔棋、`q` 认输；`--mcts 0` 为模型直出。
 
+## 模型权重
+
+训练好的 Phase 2 权重托管在 Hugging Face：<https://huggingface.co/Azure1113/MiniLaya-Gomoku>
+
+- `phase2_mixed_aug_20261109.pt`：当前基座（等比例混合深度 + 对称增强）
+- `phase2_tactical_aug_20261109.pt`：战术过采样版（已验证无优势）
+- `phase2_tactical_control_20261110.pt`：无过采样对照版
+
+权重文件不入库（`.gitignore` 排除），用 `huggingface_hub` 或浏览器下载后放到 `checkpoints/`。
+
 ## 训练路线与基座
 
 混合教师深度（6/8/10/12 各 80k）等比例增强数据训练，当前基座
