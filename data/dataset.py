@@ -1,27 +1,14 @@
-"""统一数据格式 + Dataset/DataLoader。
-
-样本格式：
-  board[15,15] int8        0=空 1=黑 2=白（存储时不含 MASK，训练时在线 mask）
-  policy_target[225] float 蒸馏分布或 one-hot
-  value_target float       [-1,1]
-  source int               0=棋谱 1=引擎蒸馏 2=self-play
-"""
+"""训练数据集加载、8 重对称增强与 npz 分片保存。"""
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from game.constants import BLACK, WHITE, EMPTY
-from model.transform import side_to_move, to_perspective  # noqa: F401  兼容旧导入路径
-
-SOURCE_GAME, SOURCE_ENGINE, SOURCE_SELFPLAY = 0, 1, 2
+from game.rules import BOARD_SIZE
+from model.transform import to_perspective
 
 
 def apply_symmetry(board: np.ndarray, k: int, flip: bool) -> np.ndarray:
-    """8 重对称变换：旋转 k×90° + 可选水平翻转（E5）。
-
-    五子棋胜负与方向无关，同一局面在 8 种对称下价值不变，
-    policy 分布只需做同样的空间变换。
-    """
+    """对 15×15 矩阵做第 (k, flip) 种对称变换（旋转 k×90° + 可选水平翻转）。"""
     out = np.rot90(board, k)
     if flip:
         out = np.fliplr(out)
@@ -29,69 +16,67 @@ def apply_symmetry(board: np.ndarray, k: int, flip: bool) -> np.ndarray:
 
 
 class GomokuDataset(Dataset):
-    """从 npz 分片加载的数据集。文件格式：np.savez(shard, boards=..., policies=..., values=..., sources=...)"""
+    """从 npz 分片加载 Phase 2 训练数据，返回 (board, policy_target, value_target)。"""
 
     def __init__(self, shard_paths, perspective=True, blend_value=True,
                  value_scale=1000.0, augment=False):
-        """blend_value: value 目标 = 0.5*终局 ±1 + 0.5*tanh(引擎估值/scale)。
-
-        分片若无 evals 字段（旧数据），自动退化为纯终局 ±1。
-        """
-        self.boards, self.policies, self.values, self.sources = [], [], [], []
-        self.evals, self.win_masks = [], []
+        board_list = []
+        policy_list = []
+        value_list = []
+        eval_list = []
         has_eval = True
-        for p in shard_paths:
-            z = np.load(p)
-            self.boards.append(z["boards"])
-            self.policies.append(z["policies"])
-            self.values.append(z["values"])
-            self.sources.append(z["sources"])
-            if "evals" in z.files:
-                self.evals.append(z["evals"])
+
+        for path in shard_paths:
+            shard = np.load(path)
+            board_list.append(shard["boards"])
+            policy_list.append(shard["policies"])
+            value_list.append(shard["values"])
+            if "evals" in shard.files:
+                eval_list.append(shard["evals"])
             else:
                 has_eval = False
-            self.win_masks.append(z["win_masks"] if "win_masks" in z.files else None)
-        self.boards = np.concatenate(self.boards)
-        self.policies = np.concatenate(self.policies)
-        self.values = np.concatenate(self.values)
-        self.sources = np.concatenate(self.sources)
-        self.perspective = perspective
-        self.value_scale = value_scale
-        self.augment = augment      # E5：8 重对称增强（仅训练时开启）
 
-        if blend_value and has_eval:
-            evals = np.concatenate(self.evals).astype(np.float32)
+        self.boards = np.concatenate(board_list)
+        self.policies = np.concatenate(policy_list)
+        self.values = np.concatenate(value_list).astype(np.float32)
+
+        # 若分片内保存了引擎原始估值，则将终局胜负 ±1 与过程估值按 1:1 混合
+        if blend_value and has_eval and len(eval_list) > 0:
+            evals = np.concatenate(eval_list).astype(np.float32)
             self.values = 0.5 * self.values + 0.5 * np.tanh(evals / value_scale)
-        self.win_masks = (np.concatenate(self.win_masks)
-                          if all(w is not None for w in self.win_masks) else None)
+
+        self.perspective = perspective
+        self.augment = augment
 
     def __len__(self):
         return len(self.boards)
 
-    def __getitem__(self, i):
-        board = self.boards[i]
+    def __getitem__(self, idx):
+        board = self.boards[idx]
         if self.perspective:
-            board = to_perspective(board)      # ISSUE-003：我方=1，对方=2
-        policy = self.policies[i]
+            board = to_perspective(board)
+
+        policy = self.policies[idx]
         if self.augment:
-            # E5：随机 8 重对称，棋盘与 policy 同步变换，value 不变
             k = int(np.random.randint(4))
             flip = bool(np.random.randint(2))
             board = apply_symmetry(board, k, flip)
-            policy = apply_symmetry(policy.reshape(15, 15), k, flip).reshape(-1)
-        return (
-            torch.from_numpy(board.astype(np.int64)),
-            torch.from_numpy(policy.astype(np.float32)),
-            torch.tensor(self.values[i], dtype=torch.float32),
-            torch.tensor(self.sources[i], dtype=torch.int64),
-        )
+            policy_2d = policy.reshape(BOARD_SIZE, BOARD_SIZE)
+            policy = apply_symmetry(policy_2d, k, flip).reshape(-1)
+
+        board_tensor = torch.from_numpy(board.astype(np.int64))
+        policy_tensor = torch.from_numpy(policy.astype(np.float32))
+        value_tensor = torch.tensor(self.values[idx], dtype=torch.float32)
+        return board_tensor, policy_tensor, value_tensor
 
 
-def save_shard(path, boards, policies, values, sources):
-    np.savez_compressed(
-        path,
-        boards=np.asarray(boards, dtype=np.int8),
-        policies=np.asarray(policies, dtype=np.float32),
-        values=np.asarray(values, dtype=np.float32),
-        sources=np.asarray(sources, dtype=np.int64),
-    )
+def save_shard(path, boards, policies, values, evals=None):
+    """将一批训练样本保存为压缩 npz 分片文件。"""
+    payload = {
+        "boards": np.asarray(boards, dtype=np.int8),
+        "policies": np.asarray(policies, dtype=np.float32),
+        "values": np.asarray(values, dtype=np.float32),
+    }
+    if evals is not None:
+        payload["evals"] = np.asarray(evals, dtype=np.float32)
+    np.savez_compressed(path, **payload)

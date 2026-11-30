@@ -1,5 +1,13 @@
-"""规则层：棋盘常量、胜负/合法性判定、局面与对局流程。
+"""规则层公开导出：棋盘常量、对局类 Game 与文本渲染函数。"""
+from game.rules import BOARD_SIZE, EMPTY, BLACK, WHITE, DIRS
+from game.game import Game, render_text
 
-本包不依赖 torch、HTTP 或任何前端；模型与界面都只能通过这里的公开 API
-（game.rules / game.state.GameState / game.game.Game）与棋局交互。
-"""
+__all__ = [
+    "BOARD_SIZE",
+    "EMPTY",
+    "BLACK",
+    "WHITE",
+    "DIRS",
+    "Game",
+    "render_text",
+]

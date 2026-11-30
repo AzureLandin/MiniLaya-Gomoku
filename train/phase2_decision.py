@@ -1,94 +1,117 @@
-"""Phase 2: 决策预训练（蒸馏 + 行为克隆 + value 回归）。
+"""Phase 2：决策蒸馏训练（策略 KL 散度损失 + 局面估值 MSE 损失）。"""
+import glob
 
-Loss = alpha * KL(teacher || student_policy) + beta * MSE(value) + gamma * mask_aux
-棋谱数据无 teacher 分布时退化为 CE(one-hot)。
-"""
-import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from model.agent import GomokuAgent
 from data.dataset import GomokuDataset
-from game.constants import BOARD_SIZE, EMPTY
+from game.rules import BOARD_SIZE, EMPTY
+from model.agent import GomokuAgent
 
-ALPHA, BETA, GAMMA = 1.0, 0.5, 0.1
+ALPHA = 1.0
+BETA = 0.5
+DEFAULT_EPOCHS = 5
+DEFAULT_BATCH_SIZE = 128
+DEFAULT_LR = 1e-4
+DEFAULT_NUM_WORKERS = 8
 
 
 def compute_legal_mask(boards):
-    """boards: [B,15,15] tensor -> [B,225] bool（已占位置非法；禁手mask暂略，由环境补）"""
-    # TODO: 集成禁手判定（当前方为黑时）
-    return (boards.reshape(-1, BOARD_SIZE * BOARD_SIZE) == EMPTY)
+    """根据棋盘空位生成 [B, 225] 合法位置掩码（True 表示可落子）。"""
+    return boards.reshape(-1, BOARD_SIZE * BOARD_SIZE) == EMPTY
 
 
-def decision_loss(model, boards, policies, values, device,
-                  alpha=ALPHA, beta=BETA, gamma=GAMMA, aux_mask_ratio=0.05):
+def decision_loss(model, boards, policies, values, device, alpha=ALPHA, beta=BETA):
+    """计算单批样本的决策总损失：alpha * policy_loss + beta * value_loss。"""
     boards = boards.to(device)
     policies = policies.to(device)
     values = values.to(device)
     legal = compute_legal_mask(boards)
 
-    policy_logits, value_pred, cell_logits = model(boards, legal_mask=legal)
+    policy_logits, value_pred, _ = model(boards, legal_mask=legal)
 
-    # policy: 若 policy_target 是分布(和≈1)用KL，one-hot 用 CE（KL等价）
-    logp = F.log_softmax(policy_logits, dim=-1)
-    policy_loss = F.kl_div(logp, policies.clamp_min(1e-8), reduction="batchmean")
-
-    # value
+    log_probs = F.log_softmax(policy_logits, dim=-1)
+    policy_loss = F.kl_div(log_probs, policies.clamp_min(1e-8), reduction="batchmean")
     value_loss = F.mse_loss(value_pred, values)
 
-    # 辅助 masked-cell（训练时随机 mask 少量格子，防Phase1遗忘）
-    aux_loss = torch.tensor(0.0, device=device)
-    if gamma > 0:
-        # 注意：这里 boards 是未mask的原始输入；若要做aux需重新前向mask版，暂先留0
-        pass
-
-    return alpha * policy_loss + beta * value_loss + gamma * aux_loss, {
-        "policy": policy_loss.item(), "value": value_loss.item(),
+    total_loss = alpha * policy_loss + beta * value_loss
+    metrics = {
+        "policy": policy_loss.item(),
+        "value": value_loss.item(),
     }
+    return total_loss, metrics
 
 
-def train_phase2(model, shard_paths, device, epochs=5, batch_size=256, lr=1e-4,
+def train_phase2(model, shard_paths, device, epochs=DEFAULT_EPOCHS,
+                 batch_size=DEFAULT_BATCH_SIZE, lr=DEFAULT_LR,
                  save_path="checkpoints/phase2.pt", amp=True, log_every=100,
-                 augment=False):
-    ds = GomokuDataset(shard_paths, augment=augment)
-    print(f"dataset: {len(ds)} positions, blended value = {ds.values.mean():.3f}±{ds.values.std():.3f}")
-    dl = DataLoader(ds, batch_size=batch_size, shuffle=True, num_workers=8, drop_last=True)
+                 augment=False, num_workers=DEFAULT_NUM_WORKERS):
+    """执行 Phase 2 策略蒸馏与价值回归训练。"""
+    dataset = GomokuDataset(shard_paths, augment=augment)
+    print(
+        f"数据集: {len(dataset)} 局面, "
+        f"value 均值={dataset.values.mean():.3f} ± {dataset.values.std():.3f}"
+    )
+    dataloader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        drop_last=True,
+    )
 
     model.to(device).train()
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     use_amp = amp and device.startswith("cuda")
 
-    for ep in range(epochs):
-        run_policy = run_value = 0.0
-        n = 0
-        for boards, policies, values, _src in dl:
+    for epoch in range(epochs):
+        total_policy_loss = 0.0
+        total_value_loss = 0.0
+        n_batches = 0
+
+        for boards, policies, values in dataloader:
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
-                loss, parts = decision_loss(model, boards, policies, values, device)
-            opt.zero_grad()
+                loss, metrics = decision_loss(model, boards, policies, values, device)
+
+            optimizer.zero_grad()
             loss.backward()
-            opt.step()
-            run_policy += parts["policy"]
-            run_value += parts["value"]
-            n += 1
-            if n % log_every == 0:
-                print(f"epoch {ep} step {n}: policy={run_policy/n:.4f} "
-                      f"value={run_value/n:.4f}", flush=True)
-        print(f"epoch {ep} done: policy={run_policy/max(n,1):.4f} "
-              f"value={run_value/max(n,1):.4f}", flush=True)
+            optimizer.step()
+
+            total_policy_loss += metrics["policy"]
+            total_value_loss += metrics["value"]
+            n_batches += 1
+
+            if n_batches % log_every == 0:
+                print(
+                    f"epoch {epoch} step {n_batches}: "
+                    f"policy={total_policy_loss / n_batches:.4f} "
+                    f"value={total_value_loss / n_batches:.4f}",
+                    flush=True,
+                )
+
+        print(
+            f"epoch {epoch} 完成: "
+            f"policy={total_policy_loss / max(n_batches, 1):.4f} "
+            f"value={total_value_loss / max(n_batches, 1):.4f}",
+            flush=True,
+        )
         torch.save(model.state_dict(), save_path)
-    print(f"saved -> {save_path}")
+
+    print(f"模型已保存至 {save_path}")
 
 
 if __name__ == "__main__":
-    import glob
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = GomokuAgent()
-    ckpt = "checkpoints/phase1_selfplay.pt"
+    ckpt = "checkpoints/phase1.pt"
     try:
-        model.load_state_dict(torch.load(ckpt, map_location=device))
-        print(f"loaded {ckpt}")
+        model.load_state_dict(torch.load(ckpt, map_location=device, weights_only=True))
+        print(f"已加载预训练权重 {ckpt}")
     except FileNotFoundError:
-        print("no phase1 ckpt, training from scratch")
-    shards = sorted(glob.glob("data/shards/selfplay_v2/*.npz"))
+        print("未找到 Phase 1 权重，将从头训练")
+
+    shards = sorted(glob.glob("data/shards/selfplay/*.npz"))
+    if not shards:
+        raise FileNotFoundError("未找到 Phase 2 训练分片 data/shards/selfplay/*.npz")
     train_phase2(model, shards, device, epochs=8)

@@ -1,40 +1,61 @@
-"""对弈评估：任意两个 Player 对局，返回胜率。
-
-只依赖 game.Game + player.Player，不 import torch、不认识 model。
-"""
+"""自动对弈评估：让任意两个走子方对战多局并统计胜率。"""
 import numpy as np
 
-from game.constants import BLACK, WHITE
 from game.game import Game
-from player.base import Player
+from game.rules import BLACK, WHITE
 
 
-def play_match(black: Player, white: Player, n_games=100,
+def play_match(player_a, player_b, n_games=100,
                use_forbidden=False, swap_colors=False, opening=None, seed=None):
-    """返回 (黑方胜率, 白方胜率, 平局率)。
+    """进行 n_games 局对弈，返回 (player_a 胜率, player_b 胜率, 平局率)。
 
-    swap_colors: 每两局交换双方颜色，抵消先手优势。
-    opening:     可选 callable(rng) -> [(row, col), ...]，在 Player 接管前先走。
+    参数：
+        swap_colors: 若为 True，奇数局互换黑白先后手，抵消先手优势。
+        opening:     可选随机开局函数 opening(rng) -> [(row, col), ...]。
     """
     rng = np.random.default_rng(seed)
-    wins = {BLACK: 0, WHITE: 0}
+    wins_a = 0
+    wins_b = 0
     draws = 0
-    for i in range(n_games):
-        p_black, p_white = ((black, white) if (not swap_colors or i % 2 == 0)
-                            else (white, black))
+
+    for game_idx in range(n_games):
+        swapped = swap_colors and (game_idx % 2 == 1)
+        if swapped:
+            black_player = player_b
+            white_player = player_a
+        else:
+            black_player = player_a
+            white_player = player_b
+
         game = Game(use_forbidden=use_forbidden)
         if opening is not None:
-            for r, c in opening(rng):
-                if game.is_game_over() or not game.play(r, c):
+            for row, col in opening(rng):
+                if game.is_over() or not game.play(row, col):
                     break
-        while not game.is_game_over():
-            player = p_black if game.current_player == BLACK else p_white
-            move = player.choose(game.state)
-            if move is None or not game.play(*move):
-                break          # 走子方给出非法手：本局按未分胜负计
-        winner = game.winner
-        if winner in (BLACK, WHITE):
-            wins[winner] += 1
+
+        while not game.is_over():
+            if game.current_player == BLACK:
+                current_player = black_player
+            else:
+                current_player = white_player
+
+            move = current_player.choose(game)
+            if move is None:
+                break
+            if not game.play(move[0], move[1]):
+                break
+
+        if game.winner == BLACK:
+            if swapped:
+                wins_b += 1
+            else:
+                wins_a += 1
+        elif game.winner == WHITE:
+            if swapped:
+                wins_a += 1
+            else:
+                wins_b += 1
         else:
             draws += 1
-    return wins[BLACK] / n_games, wins[WHITE] / n_games, draws / n_games
+
+    return wins_a / n_games, wins_b / n_games, draws / n_games

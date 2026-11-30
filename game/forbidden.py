@@ -1,202 +1,169 @@
-"""五子棋禁手判定（仅黑方）：三三禁手、四四禁手、长连禁手。
-
-属于规则层，独立于棋盘/对局/前端；公开入口统一从 game.rules 取。
+"""黑方禁手判定：长连禁手、四四禁手、三三禁手。
 
 规则约定：
-  - 黑方下出恰好五连 -> 胜（优先于一切禁手判定，不算禁手）
-  - 黑方形成六连及以上 -> 长连禁手
-  - 黑方一手同时形成两个及以上"四" -> 四四禁手
-  - 黑方一手同时形成两个及以上"活三" -> 三三禁手
-  - 白方无禁手（长连算胜）
-
-判定方式：不用棋型模板，统一用"模拟落子"的几何判定——
-  - "四"：该方向上存在空点 q，落黑子后恰好成五连
-  - "活三"：该方向上存在空点 q，落黑子后形成恰好4连块，
-           且该4块至少一端 e 落子能恰好成五（e 自身非禁手点）
+  1. 黑方恰好五连 -> 直接判胜，优先级高于所有禁手。
+  2. 黑方形成六连及以上 -> 长连禁手。
+  3. 黑方一手同时形成两个及以上「四」 -> 四四禁手。
+  4. 黑方一手同时形成两个及以上「活三」 -> 三三禁手。
+  5. 白方无禁手（长连也算胜）。
 """
 import numpy as np
 
-from game.constants import BOARD_SIZE, EMPTY, BLACK, WHITE
-
-DIRS = [(0, 1), (1, 0), (1, 1), (1, -1)]   # 横 竖 主斜 副斜
+from game.rules import BOARD_SIZE, EMPTY, BLACK, DIRS, in_bounds
 
 
-def _in(r, c):
-    return 0 <= r < BOARD_SIZE and 0 <= c < BOARD_SIZE
+def _place(board, row, col, color=BLACK):
+    """返回在 (row, col) 模拟落子后的新棋盘拷贝，不修改原棋盘。"""
+    new_board = board.copy()
+    new_board[row, col] = color
+    return new_board
 
 
-def _run_through(board, r, c, dr, dc, color):
-    """过 (r,c) 在 (dr,dc) 方向上的同色连续子数（含自身）。board[r,c] 应为 color。"""
-    n = 1
+def _count_line(board, row, col, dr, dc, color):
+    """统计经过 (row, col) 在 (dr, dc) 方向上的连续同色棋子数（含自身）。"""
+    count = 1
     for sign in (1, -1):
-        i, j = r + dr * sign, c + dc * sign
-        while _in(i, j) and board[i, j] == color:
-            n += 1
-            i += dr * sign
-            j += dc * sign
-    return n
+        r = row + dr * sign
+        c = col + dc * sign
+        while in_bounds(r, c) and board[r, c] == color:
+            count += 1
+            r += dr * sign
+            c += dc * sign
+    return count
 
 
-def _block_through(board, r, c, dr, dc, color):
-    """返回过 (r,c) 的同色连续块的 [起点, 终点) 两端坐标 (在外侧第一个非color格)。"""
-    rs, cs = r, c
-    i, j = r - dr, c - dc
-    while _in(i, j) and board[i, j] == color:
-        rs, cs = i, j
-        i -= dr
-        j -= dc
-    # (i,j) 是负端外第一格
-    neg_end = (i, j)
-    i, j = r + dr, c + dc
-    while _in(i, j) and board[i, j] == color:
-        i += dr
-        j += dc
-    pos_end = (i, j)   # 正端外第一格
+def _line_ends(board, row, col, dr, dc, color):
+    """返回过 (row, col) 的连续同色棋块两端外侧的第一格坐标 (neg_end, pos_end)。"""
+    r = row - dr
+    c = col - dc
+    while in_bounds(r, c) and board[r, c] == color:
+        r -= dr
+        c -= dc
+    neg_end = (r, c)
+
+    r = row + dr
+    c = col + dc
+    while in_bounds(r, c) and board[r, c] == color:
+        r += dr
+        c += dc
+    pos_end = (r, c)
     return neg_end, pos_end
 
 
-def _empty_near(board, r, c, dr, dc, dist=4):
-    """沿方向线返回 (r,c) 两侧 dist 格范围内的空点。"""
-    pts = []
+def _empty_neighbors(board, row, col, dr, dc, dist=4):
+    """收集沿方向线在 (row, col) 两侧 dist 格范围内的空点。"""
+    points = []
     for sign in (1, -1):
-        for k in range(1, dist + 1):
-            i, j = r + dr * sign * k, c + dc * sign * k
-            if not _in(i, j):
+        for step in range(1, dist + 1):
+            r = row + dr * sign * step
+            c = col + dc * sign * step
+            if not in_bounds(r, c):
                 break
-            if board[i, j] == EMPTY:
-                pts.append((i, j))
-    return pts
+            if board[r, c] == EMPTY:
+                points.append((r, c))
+    return points
 
 
-def _is_overline(board, r, c):
-    """board[r,c]=黑 时，是否存在 ≥6 连。"""
-    return any(_run_through(board, r, c, dr, dc, BLACK) >= 6 for dr, dc in DIRS)
+def _is_overline(board, row, col):
+    """判断黑子在 (row, col) 处是否形成六连及以上。"""
+    for dr, dc in DIRS:
+        if _count_line(board, row, col, dr, dc, BLACK) >= 6:
+            return True
+    return False
 
 
-def _forms_five(board, r, c):
-    """假设在空点 (r,c) 落黑子，能否形成恰好五连（不含长连）。"""
-    if board[r, c] != EMPTY:
+def _can_form_exact_five(board, row, col):
+    """判断空点 (row, col) 落黑子后，是否能形成恰好五连。"""
+    if board[row, col] != EMPTY:
         return False
-    board[r, c] = BLACK
-    ok = any(_run_through(board, r, c, dr, dc, BLACK) == 5 for dr, dc in DIRS)
-    board[r, c] = EMPTY
-    return ok
+    placed = _place(board, row, col, BLACK)
+    for dr, dc in DIRS:
+        if _count_line(placed, row, col, dr, dc, BLACK) == 5:
+            return True
+    return False
 
 
-def _simple_illegal(board, r, c):
-    """浅层禁手检查：只看长连和四四（忽略三三嵌套，防无限递归）。"""
-    board[r, c] = BLACK
-    if _is_overline(board, r, c):
-        board[r, c] = EMPTY
+def _count_fours(board, row, col):
+    """统计黑子已在 (row, col) 时，能通过再补一子恰好成五的「四」方向数。"""
+    count = 0
+    for dr, dc in DIRS:
+        for qr, qc in _empty_neighbors(board, row, col, dr, dc, dist=4):
+            after_q = _place(board, qr, qc, BLACK)
+            if _count_line(after_q, qr, qc, dr, dc, BLACK) == 5:
+                count += 1
+                break
+    return count
+
+
+def _is_simple_forbidden(board, row, col):
+    """浅层禁手检查：只看长连与四四（防止活三判定时递归死循环）。"""
+    placed = _place(board, row, col, BLACK)
+    if _is_overline(placed, row, col):
         return True
-    fours = _four_dirs(board, r, c, check_overline=False)
-    board[r, c] = EMPTY
-    return fours >= 2
+    return _count_fours(placed, row, col) >= 2
 
 
-def _four_dirs(board, r, c, check_overline=True):
-    """假设黑已在 (r,c)，返回形成"四"的方向数。
+def _count_live_threes(board, row, col):
+    """统计黑子已在 (row, col) 时，能形成「活三」的方向数。
 
-    定义：该方向线上存在空点 q（含端点），黑落 q 后恰好成五连。
-    check_overline=True 时先排除 (r,c) 自身已是长连的情况（此时整体已是长连禁手，
-    不再按四四计）。
+    活三：沿该方向存在空点 q，落黑子后成恰好 4 连块，且该 4 连块至少有一端
+    落子可以恰好成五，同时该端点自身不是浅层禁手点。
     """
-    if check_overline and _is_overline(board, r, c):
-        return 0
-    cnt = 0
+    count = 0
     for dr, dc in DIRS:
-        found = False
-        # 枚举该线上可能"补成五"的空点（五连跨度最多5，含p，故搜 ±4 足够）
-        for q in _empty_near(board, r, c, dr, dc, dist=4):
-            board[q[0], q[1]] = BLACK
-            if _run_through(board, q[0], q[1], dr, dc, BLACK) == 5:
-                found = True
-            board[q[0], q[1]] = EMPTY
-            if found:
+        found_live = False
+        for qr, qc in _empty_neighbors(board, row, col, dr, dc, dist=4):
+            after_q = _place(board, qr, qc, BLACK)
+            if _count_line(after_q, qr, qc, dr, dc, BLACK) != 4:
+                continue
+            neg_end, pos_end = _line_ends(after_q, qr, qc, dr, dc, BLACK)
+            for end_r, end_c in (neg_end, pos_end):
+                if not in_bounds(end_r, end_c) or after_q[end_r, end_c] != EMPTY:
+                    continue
+                if _can_form_exact_five(after_q, end_r, end_c) and not _is_simple_forbidden(after_q, end_r, end_c):
+                    found_live = True
+                    break
+            if found_live:
                 break
-        if found:
-            cnt += 1
-    return cnt
-
-
-def _live_three_dirs(board, r, c):
-    """假设黑已在 (r,c)，返回形成"活三"的方向数。
-
-    活三 = 该方向存在空点 q，使落子后形成恰好4连块，且该4块
-    至少一端 e 落子能恰好成五、且 e 不是黑方禁手点（浅层判定）。
-    """
-    cnt = 0
-    for dr, dc in DIRS:
-        live = False
-        for q in _empty_near(board, r, c, dr, dc, dist=4):
-            board[q[0], q[1]] = BLACK
-            if _run_through(board, q[0], q[1], dr, dc, BLACK) == 4:
-                neg_end, pos_end = _block_through(board, q[0], q[1], dr, dc, BLACK)
-                for e in (neg_end, pos_end):
-                    if not _in(*e) or board[e[0], e[1]] != EMPTY:
-                        continue
-                    if _forms_five(board, *e) and not _simple_illegal(board, *e):
-                        live = True
-                        break
-            board[q[0], q[1]] = EMPTY
-            if live:
-                break
-        if live:
-            cnt += 1
-    return cnt
+        if found_live:
+            count += 1
+    return count
 
 
 def is_forbidden(board, row, col):
-    """黑方在 (row,col) 落子是否禁手。board 为 np.ndarray，(row,col) 必须为空。"""
+    """判断黑方在空点 (row, col) 落子是否触犯禁手。"""
     if board[row, col] != EMPTY:
         return False
 
-    board[row, col] = BLACK
-    try:
-        # 五连优先：恰好五 = 胜，非禁手
-        runs = [_run_through(board, row, col, dr, dc, BLACK) for dr, dc in DIRS]
-        if any(n == 5 for n in runs):
-            return False
-        if any(n >= 6 for n in runs):
-            return True                       # 长连禁手
-        if _four_dirs(board, row, col, check_overline=False) >= 2:
-            return True                       # 四四禁手
-        if _live_three_dirs(board, row, col) >= 2:
-            return True                       # 三三禁手
+    placed = _place(board, row, col, BLACK)
+    has_five = False
+    has_overline = False
+    for dr, dc in DIRS:
+        run_len = _count_line(placed, row, col, dr, dc, BLACK)
+        if run_len == 5:
+            has_five = True
+        elif run_len >= 6:
+            has_overline = True
+
+    # 恰好五连优先判定为胜，不算禁手
+    if has_five:
         return False
-    finally:
-        board[row, col] = EMPTY
+    if has_overline:
+        return True
+    if _count_fours(placed, row, col) >= 2:
+        return True
+    if _count_live_threes(placed, row, col) >= 2:
+        return True
+    return False
 
 
 def forbidden_mask(board, current_player):
-    """返回 225 维 bool：True=该空点是禁手点（仅黑方有）。"""
+    """返回 225 维布尔掩码：True 表示该空点是黑方禁手点。"""
     mask = np.zeros(BOARD_SIZE * BOARD_SIZE, dtype=bool)
     if current_player != BLACK:
         return mask
-    for r in range(BOARD_SIZE):
-        for c in range(BOARD_SIZE):
-            if board[r, c] == EMPTY and is_forbidden(board, r, c):
-                mask[r * BOARD_SIZE + c] = True
+    for row in range(BOARD_SIZE):
+        for col in range(BOARD_SIZE):
+            if board[row, col] == EMPTY and is_forbidden(board, row, col):
+                mask[row * BOARD_SIZE + col] = True
     return mask
-
-
-# 兼容旧签名（供调试）
-def count_open_threes(board, row, col):
-    board[row, col] = BLACK
-    n = _live_three_dirs(board, row, col)
-    board[row, col] = EMPTY
-    return n
-
-
-def count_fours(board, row, col):
-    board[row, col] = BLACK
-    n = _four_dirs(board, row, col, check_overline=False)
-    board[row, col] = EMPTY
-    return n
-
-
-def is_overline(board, row, col):
-    board[row, col] = BLACK
-    n = _is_overline(board, row, col)
-    board[row, col] = EMPTY
-    return n

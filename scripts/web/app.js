@@ -1,93 +1,173 @@
-const N = 15, CELL = 38, PAD = 30, W = PAD * 2 + CELL * (N - 1);
-const cv = document.getElementById('bd'), ctx = cv.getContext('2d');
-cv.width = W; cv.height = W;
-let board = Array.from({length: N}, () => Array(N).fill(0));
-let human = 1, over = false, busy = false;
-const statusEl = document.getElementById('status');
-const thinkEl = document.getElementById('thinking');
+const BOARD_SIZE = 15;
+const CELL_SIZE = 38;
+const PADDING = 30;
+const CANVAS_SIZE = PADDING * 2 + CELL_SIZE * (BOARD_SIZE - 1);
 
-function draw() {
-  ctx.clearRect(0, 0, W, W);
+const canvas = document.getElementById('bd');
+const ctx = canvas.getContext('2d');
+canvas.width = CANVAS_SIZE;
+canvas.height = CANVAS_SIZE;
+
+let board = createEmptyBoard();
+let humanColor = 1;
+let gameOver = false;
+let isThinking = false;
+
+const statusEl = document.getElementById('status');
+const thinkingEl = document.getElementById('thinking');
+
+function createEmptyBoard() {
+  const rows = [];
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    rows.push(Array(BOARD_SIZE).fill(0));
+  }
+  return rows;
+}
+
+function drawBoard() {
+  ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
   ctx.strokeStyle = '#5b4636';
   ctx.lineWidth = 1;
-  for (let i = 0; i < N; i++) {
-    const p = PAD + i * CELL;
-    ctx.beginPath(); ctx.moveTo(PAD, p); ctx.lineTo(W - PAD, p); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(p, PAD); ctx.lineTo(p, W - PAD); ctx.stroke();
+
+  // 绘制 15×15 棋盘网格线
+  for (let i = 0; i < BOARD_SIZE; i++) {
+    const pos = PADDING + i * CELL_SIZE;
+    ctx.beginPath();
+    ctx.moveTo(PADDING, pos);
+    ctx.lineTo(CANVAS_SIZE - PADDING, pos);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(pos, PADDING);
+    ctx.lineTo(pos, CANVAS_SIZE - PADDING);
+    ctx.stroke();
   }
-  [[3, 3], [3, 11], [11, 3], [11, 11], [7, 7]].forEach(([r, c]) => {
+
+  // 绘制天元与四个星位
+  const starPoints = [[3, 3], [3, 11], [11, 3], [11, 11], [7, 7]];
+  for (const [r, c] of starPoints) {
     ctx.fillStyle = '#5b4636';
-    ctx.beginPath(); ctx.arc(PAD + c * CELL, PAD + r * CELL, 3.5, 0, 7); ctx.fill();
-  });
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    const v = board[r][c];
-    if (!v) continue;
-    const x = PAD + c * CELL, y = PAD + r * CELL;
-    ctx.beginPath(); ctx.arc(x, y, CELL * 0.42, 0, 7);
-    ctx.fillStyle = v == 1 ? '#202020' : '#f5f5f5'; ctx.fill();
-    ctx.strokeStyle = v == 1 ? '#000' : '#888'; ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(PADDING + c * CELL_SIZE, PADDING + r * CELL_SIZE, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 绘制黑子与白子
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const stone = board[r][c];
+      if (stone === 0) {
+        continue;
+      }
+      const x = PADDING + c * CELL_SIZE;
+      const y = PADDING + r * CELL_SIZE;
+      ctx.beginPath();
+      ctx.arc(x, y, CELL_SIZE * 0.42, 0, Math.PI * 2);
+      ctx.fillStyle = stone === 1 ? '#202020' : '#f5f5f5';
+      ctx.fill();
+      ctx.strokeStyle = stone === 1 ? '#000' : '#888';
+      ctx.stroke();
+    }
   }
 }
 
-function xy(e) {
-  const b = cv.getBoundingClientRect();
-  const x = (e.clientX - b.left) * W / b.width;
-  const y = (e.clientY - b.top) * W / b.height;
-  return [Math.round((y - PAD) / CELL), Math.round((x - PAD) / CELL)];
+function eventToGridCoord(event) {
+  const rect = canvas.getBoundingClientRect();
+  const x = (event.clientX - rect.left) * CANVAS_SIZE / rect.width;
+  const y = (event.clientY - rect.top) * CANVAS_SIZE / rect.height;
+  const row = Math.round((y - PADDING) / CELL_SIZE);
+  const col = Math.round((x - PADDING) / CELL_SIZE);
+  return [row, col];
 }
 
-async function post(url, body) {
-  const r = await fetch(url, {
+async function postJson(url, body) {
+  const response = await fetch(url, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body || {})
+    body: JSON.stringify(body || {}),
   });
-  return r.json();
+  return response.json();
 }
 
-function show(s) {
-  board = s.board; over = s.over; draw();
-  statusEl.textContent = s.msg;
+async function fetchState() {
+  const response = await fetch('/api/state');
+  return response.json();
 }
 
-async function refresh() {
-  show(await (await fetch('/api/state')).json());
+function updateView(state) {
+  board = state.board;
+  gameOver = state.over;
+  drawBoard();
+  statusEl.textContent = state.msg;
 }
 
-async function aiIfNeeded() {
-  const s = await (await fetch('/api/state')).json();
-  if (s.over || s.current_player == human) { show(s); return; }
-  busy = true; thinkEl.textContent = 'AI 思考中…';
-  const r = await post('/api/ai_move');
-  busy = false; thinkEl.textContent = '';
-  show(r);
+async function refreshState() {
+  const state = await fetchState();
+  updateView(state);
 }
 
-cv.addEventListener('click', async e => {
-  if (over || busy) return;
-  const [r, c] = xy(e);
-  if (r < 0 || r >= N || c < 0 || c >= N || board[r][c] != 0) return;
-  const s = await (await fetch('/api/state')).json();
-  if (s.current_player != human) return;
-  const res = await post('/api/play', {r, c});
-  if (!res.ok) { statusEl.textContent = res.msg || '非法落子'; return; }
-  show(res);
-  if (!over) aiIfNeeded();
+async function requestAiMoveIfNeeded() {
+  const state = await fetchState();
+  if (state.over || state.current_player === humanColor) {
+    updateView(state);
+    return;
+  }
+
+  isThinking = true;
+  thinkingEl.textContent = 'AI 思考中…';
+  const result = await postJson('/api/ai_move');
+  isThinking = false;
+  thinkingEl.textContent = '';
+  updateView(result);
+}
+
+canvas.addEventListener('click', async (event) => {
+  if (gameOver || isThinking) {
+    return;
+  }
+  const [row, col] = eventToGridCoord(event);
+  if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) {
+    return;
+  }
+  if (board[row][col] !== 0) {
+    return;
+  }
+
+  const state = await fetchState();
+  if (state.current_player !== humanColor) {
+    return;
+  }
+
+  const res = await postJson('/api/play', {r: row, c: col});
+  if (!res.ok) {
+    statusEl.textContent = res.msg || '非法落子';
+    return;
+  }
+  updateView(res);
+  if (!gameOver) {
+    requestAiMoveIfNeeded();
+  }
 });
 
 document.getElementById('restart').onclick = async () => {
-  human = +document.getElementById('side').value;
-  await post('/api/reset', {human});
-  await refresh();
-  aiIfNeeded();
-};
-document.getElementById('undo').onclick = async () => {
-  if (busy) return;
-  show(await post('/api/undo'));
+  humanColor = Number(document.getElementById('side').value);
+  await postJson('/api/reset', {human: humanColor});
+  await refreshState();
+  requestAiMoveIfNeeded();
 };
 
-(async () => {
-  await post('/api/reset', {human});
-  await refresh();
-  aiIfNeeded();
-})();
+document.getElementById('undo').onclick = async () => {
+  if (isThinking) {
+    return;
+  }
+  const state = await postJson('/api/undo');
+  updateView(state);
+};
+
+async function initGame() {
+  await postJson('/api/reset', {human: humanColor});
+  await refreshState();
+  requestAiMoveIfNeeded();
+}
+
+initGame();

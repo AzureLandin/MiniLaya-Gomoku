@@ -1,13 +1,14 @@
-"""Player 实现：模型直出 / MCTS / 启发式 / 随机 / 人类。"""
-from .base import Player, Move
-from .model_player import ModelPlayer
-from .mcts_player import MCTSPlayer
-from .heuristic_player import HeuristicPlayer
-from .random_player import RandomPlayer
-from .human_player import HumanPlayer, UndoRequested, QuitRequested
+"""AI 走子方导出：所有对手均实现统一的 choose(game) -> (row, col) | None 接口。"""
+from player.players import (
+    HeuristicPlayer,
+    MCTSPlayer,
+    ModelPlayer,
+    RandomPlayer,
+)
 
 __all__ = [
-    "Player", "Move",
-    "ModelPlayer", "MCTSPlayer", "HeuristicPlayer", "RandomPlayer",
-    "HumanPlayer", "UndoRequested", "QuitRequested",
+    "RandomPlayer",
+    "HeuristicPlayer",
+    "ModelPlayer",
+    "MCTSPlayer",
 ]

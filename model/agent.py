@@ -1,8 +1,4 @@
-"""Agent 封装：board tensor -> (policy_logits, value, cell_logits)。
-
-对 Laya 的对应：单次前传、非自回归、typed decision 输出。
-"""
-import torch
+"""决策型五子棋 Agent：单次前向同时输出策略、估值与格子重建 logits。"""
 import torch.nn as nn
 
 from model.encoder import GomokuEncoder, N_CELLS
@@ -10,6 +6,8 @@ from model.heads import PolicyHead, ValueHead, MaskedCellHead
 
 
 class GomokuAgent(nn.Module):
+    """封装 Transformer 主干与三个任务头。"""
+
     def __init__(self, dim=512, layers=8, heads=8, ffn_dim=2048,
                  head_hidden=256, dropout=0.1):
         super().__init__()
@@ -20,29 +18,30 @@ class GomokuAgent(nn.Module):
 
     def forward(self, board, legal_mask=None):
         """
-        board:      [B,15,15] long, 取值 {0,1,2,3}（3=MASK 仅训练用）
-        legal_mask: [B,225] bool，可选；给出时非法位置 logits 置 -inf
+        参数：
+            board:      [B, 15, 15] long，取值 {0, 1, 2, 3}
+            legal_mask: [B, 225] bool（可选），False 表示非法落子点
 
-        返回: policy_logits [B,225], value [B], cell_logits [B,225,3]
+        返回：
+            (policy_logits [B, 225], value [B], cell_logits [B, 225, 3])
         """
-        hidden = self.encoder(board)              # [B,226,dim]
-        h_cls, h_cells = hidden[:, 0], hidden[:, 1:]
+        hidden = self.encoder(board)
+        h_cls = hidden[:, 0]
+        h_cells = hidden[:, 1:]
 
-        policy_logits = self.policy_head(h_cls)   # [B,225]
+        policy_logits = self.policy_head(h_cls)
         if legal_mask is not None:
-            # 用有限大负数而非 -inf：-inf 在 KL/CE 中会与 0 目标相乘产生 NaN
+            # 用有限负数 -1e4 屏蔽非法位置，避免 -inf 在计算损失时产生 NaN
             policy_logits = policy_logits.masked_fill(~legal_mask, -1e4)
-        value = self.value_head(h_cls)            # [B]
-        cell_logits = self.mask_head(h_cells)     # [B,225,3]
-        return policy_logits, value, cell_logits
 
-    @torch.no_grad()
-    def act(self, board, legal_mask=None, temperature=1.0):
-        """推理接口：返回 (最佳动作 index, 概率分布, 估值)。"""
-        logits, value, _ = self.forward(board, legal_mask)
-        probs = torch.softmax(logits / temperature, dim=-1)
-        return probs.argmax(-1), probs, value
+        value = self.value_head(h_cls)
+        cell_logits = self.mask_head(h_cells)
+        return policy_logits, value, cell_logits
 
 
 def count_parameters(model):
-    return sum(p.numel() for p in model.parameters())
+    """统计模型总参数量。"""
+    total = 0
+    for param in model.parameters():
+        total += param.numel()
+    return total

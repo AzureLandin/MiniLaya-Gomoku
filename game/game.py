@@ -1,111 +1,141 @@
-"""对局门面：一局棋的回合推进、悔棋、结果与快照。
+"""五子棋唯一对局类 Game 与终端文本棋盘渲染。"""
+import numpy as np
 
-前端（CLI / 网页）与 Player 只依赖本类，不再各自维护棋盘循环。
-规则全部委托给 game.rules / GameState，本类只负责流程和状态替换。
-"""
-from game.constants import EMPTY, BLACK, WHITE
-from game.state import GameState
+from game.forbidden import is_forbidden
+from game.rules import BOARD_SIZE, EMPTY, BLACK, WHITE, in_bounds, opponent, check_win
+
+SYMBOLS = {
+    EMPTY: ".",
+    BLACK: "X",
+    WHITE: "O",
+}
 
 
 class Game:
-    """可变对局。属性名沿用旧引擎（board / current_player / winner / move_history）。"""
+    """管理一整局五子棋的棋盘、当前行棋方、落子历史、胜负与悔棋。"""
 
     def __init__(self, use_forbidden=True):
-        self._state = GameState.empty(use_forbidden)
-        self.last_reason = "ok"
-
-    # ---------- 局面（只读视图） ----------
-
-    @property
-    def board(self):
-        """当前棋盘（int8 数组）。返回内部数组，兼容旧代码的临时读写。"""
-        return self._state.board
-
-    @property
-    def current_player(self):
-        return self._state.player
-
-    @property
-    def winner(self):
-        return self._state.winner
-
-    @property
-    def move_history(self):
-        return list(self._state.history)
-
-    @property
-    def use_forbidden(self):
-        return self._state.use_forbidden
-
-    @property
-    def state(self):
-        """当前 GameState（值对象，供 Player 读取）。"""
-        return self._state
-
-    def is_game_over(self):
-        return self._state.is_over()
-
-    def legal_moves(self):
-        return self._state.legal_moves()
-
-    def legal_mask(self):
-        return self._state.legal_mask()
-
-    # ---------- 推进 ----------
-
-    def play(self, r, c):
-        """落子，返回 bool（旧签名）。失败原因见 last_reason。"""
-        return self.play_detailed(r, c).ok
-
-    def play_detailed(self, r, c):
-        """落子，返回 MoveResult（含失败原因）。"""
-        result = self._state.play(r, c)
-        self.last_reason = result.reason
-        if result.ok:
-            self._state = result.state
-        return result
-
-    def undo(self, plies=1):
-        """回退 plies 手（默认 1）。"""
-        for _ in range(max(0, plies)):
-            self._state = self._state.undo()
-
-    def undo_to(self, player):
-        """回退到指定玩家待走的状态（人机悔棋用）。
-
-        当前轮到 player：退 2 手（AI + 人）；否则退 1 手（人刚走完）。
-        返回实际回退手数。
-        """
-        n = len(self._state.history)
-        plies = min(2 if self._state.player == player else 1, n)
-        self.undo(plies)
-        return plies
+        self.board = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
+        self.current_player = BLACK
+        self.winner = EMPTY
+        self.history = []
+        self.use_forbidden = use_forbidden
 
     def copy(self):
-        new = type(self)(self._state.use_forbidden)
-        new._state = self._state.copy()
-        new.last_reason = self.last_reason
-        return new
+        """深拷贝当前对局，供 MCTS 树搜索安全模拟后续着法。"""
+        cloned = Game(use_forbidden=self.use_forbidden)
+        cloned.board = self.board.copy()
+        cloned.current_player = self.current_player
+        cloned.winner = self.winner
+        cloned.history = list(self.history)
+        return cloned
 
-    # ---------- 展示与序列化 ----------
+    def is_over(self):
+        """胜负已分或棋盘下满时返回 True。"""
+        return self.winner != EMPTY or len(self.history) >= BOARD_SIZE * BOARD_SIZE
+
+    def move_is_legal(self, row, col):
+        """判断当前行棋方在 (row, col) 落子是否合法。"""
+        if not in_bounds(row, col):
+            return False
+        if self.board[row, col] != EMPTY:
+            return False
+        if self.use_forbidden and self.current_player == BLACK:
+            if is_forbidden(self.board, row, col):
+                return False
+        return True
+
+    def legal_moves(self):
+        """按行优先顺序列出当前所有合法落子坐标 [(row, col), ...]。"""
+        moves = []
+        for row in range(BOARD_SIZE):
+            for col in range(BOARD_SIZE):
+                if self.move_is_legal(row, col):
+                    moves.append((row, col))
+        return moves
+
+    def legal_mask(self):
+        """返回长度为 225 的布尔掩码，True 表示对应格子允许落子。"""
+        mask = np.zeros(BOARD_SIZE * BOARD_SIZE, dtype=bool)
+        for row, col in self.legal_moves():
+            mask[row * BOARD_SIZE + col] = True
+        return mask
+
+    def play(self, row, col):
+        """尝试在 (row, col) 落子；成功推进回合返回 True，非法或已结束返回 False。"""
+        if self.is_over() or not self.move_is_legal(row, col):
+            return False
+
+        self.board[row, col] = self.current_player
+        self.history.append((row, col, self.current_player))
+
+        if check_win(self.board, row, col):
+            self.winner = self.current_player
+        self.current_player = opponent(self.current_player)
+        return True
+
+    def undo(self, steps=1):
+        """回退指定步数，返回实际回退的手数。"""
+        undone = 0
+        for _ in range(max(0, steps)):
+            if not self.history:
+                break
+            row, col, prev_player = self.history.pop()
+            self.board[row, col] = EMPTY
+            self.current_player = prev_player
+            self.winner = EMPTY
+            undone += 1
+        return undone
+
+    def undo_to(self, player):
+        """悔棋到轮到 player 行棋为止，返回实际回退的手数。"""
+        total_moves = len(self.history)
+        if self.current_player == player:
+            steps = min(2, total_moves)
+        else:
+            steps = min(1, total_moves)
+        return self.undo(steps)
 
     def result(self):
-        """'pending' | 'black' | 'white' | 'draw'。"""
-        if self._state.winner == BLACK:
+        """返回对局结果字符串：'black' / 'white' / 'draw' / 'pending'。"""
+        if self.winner == BLACK:
             return "black"
-        if self._state.winner == WHITE:
+        if self.winner == WHITE:
             return "white"
-        return "draw" if self._state.is_over() else "pending"
+        if self.is_over():
+            return "draw"
+        return "pending"
 
     def snapshot(self):
-        """给前端的可序列化局面（web API 直接返回这个）。"""
-        hist = self._state.history
+        """导出前端渲染所需的 JSON 友好字典。"""
+        if self.history:
+            last_row, last_col, _ = self.history[-1]
+            last_move = [last_row, last_col]
+        else:
+            last_move = None
+
         return {
-            "board": self._state.board.tolist(),
-            "current_player": int(self._state.player),
-            "winner": int(self._state.winner),
-            "over": bool(self._state.is_over()),
+            "board": self.board.tolist(),
+            "current_player": int(self.current_player),
+            "winner": int(self.winner),
+            "over": bool(self.is_over()),
             "result": self.result(),
-            "last_move": list(hist[-1][:2]) if hist else None,
-            "moves": len(hist),
+            "last_move": last_move,
+            "moves": len(self.history),
         }
+
+
+def render_text(board):
+    """将 15×15 棋盘格式化为带行列坐标的终端文本。"""
+    header = "   "
+    for col in range(BOARD_SIZE):
+        header += f" {col:2d}"
+    lines = [header]
+
+    for row in range(BOARD_SIZE):
+        row_cells = []
+        for col in range(BOARD_SIZE):
+            stone = int(board[row, col])
+            row_cells.append(f"{SYMBOLS[stone]:>2}")
+        lines.append(f"{row:2d} " + " ".join(row_cells))
+    return "\n".join(lines)

@@ -1,28 +1,34 @@
-"""评估指标：policy top-1 与老师一致率、value MSE/校准、Elo 估计（可选）。"""
+"""离线评估指标：策略 top-1 一致率与局面估值均方误差（MSE）。"""
 import torch
 import torch.nn.functional as F
 
 
 def top1_agreement(model, dataloader, device):
-    """policy argmax 与 policy_target argmax 的一致率。"""
+    """计算模型预测的最佳落子与标签首选动作一致的比例。"""
     model.eval()
-    agree = total = 0
+    agree_count = 0
+    total_count = 0
     with torch.no_grad():
-        for boards, policies, values, _ in dataloader:
+        for boards, policies, _ in dataloader:
             boards = boards.to(device)
+            policies = policies.to(device)
             logits, _, _ = model(boards)
-            agree += (logits.argmax(-1) == policies.argmax(-1).to(device)).sum().item()
-            total += boards.shape[0]
-    return agree / max(total, 1)
+            matched = logits.argmax(dim=-1) == policies.argmax(dim=-1)
+            agree_count += int(matched.sum().item())
+            total_count += boards.shape[0]
+    return agree_count / max(total_count, 1)
 
 
 def value_mse(model, dataloader, device):
+    """计算模型局面估值预测与标签价值之间的均方误差。"""
     model.eval()
-    se, n = 0.0, 0
+    squared_error = 0.0
+    sample_count = 0
     with torch.no_grad():
-        for boards, _, values, _ in dataloader:
+        for boards, _, values in dataloader:
             boards = boards.to(device)
-            _, v, _ = model(boards)
-            se += F.mse_loss(v, values.to(device), reduction="sum").item()
-            n += boards.shape[0]
-    return se / max(n, 1)
+            values = values.to(device)
+            _, value_pred, _ = model(boards)
+            squared_error += F.mse_loss(value_pred, values, reduction="sum").item()
+            sample_count += boards.shape[0]
+    return squared_error / max(sample_count, 1)

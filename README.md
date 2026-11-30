@@ -1,33 +1,30 @@
 # MiniLaya-Gomoku
 
-基于决策型模型（非自回归 encoder + typed-decision 头，仿 Laya 架构）的五子棋自主决策 Agent。
+基于决策型模型（非自回归 Transformer Encoder + Typed-Decision 头，仿 Laya 架构）的 15×15 五子棋自主决策 Agent。
 
-## 结构
+## 目录结构
 
 ```
-├── game/       规则层：常量、胜负/禁手/合法点、GameState、Game（唯一真源，无 torch）
-├── player/     走子协议：模型直出 / MCTS / 启发式 / 随机 / 人，统一 choose(state)
-├── env/        终端文本棋盘渲染
-├── model/      8层 Transformer encoder + policy/value/mask 三头 + transform（输入契约）
-├── data/       数据管线：随机局面生成、npz 分片、Rapfi 引擎蒸馏自对弈
-├── train/      Phase1 masked-cell 预训练 → Phase2 决策蒸馏（KL+CE+value MSE）
-├── eval/       对弈评估（模型 vs 随机/启发式）与指标
-├── mcts/       推理端 PUCT MCTS 增强
-├── configs/    默认训练配置
-├── scripts/    人机对弈入口（网页静态资源在 scripts/web/）
-└── checkpoints/ 模型权重（git 忽略，另行分发）
+├── game/       规则层：基础规则(rules.py)、黑方禁手(forbidden.py)、唯一对局类 Game 与文本渲染(game.py)
+├── player/     走子策略(players.py)：RandomPlayer / HeuristicPlayer / ModelPlayer / MCTSPlayer
+├── model/      8层 Pre-LN Transformer Encoder + Policy/Value/Mask 三头 + 输入变换
+├── mcts/       推理端 PUCT 蒙特卡洛树搜索
+├── data/       数据管线：随机合法局面、npz 分片读写、Rapfi 引擎自对弈蒸馏
+├── train/      Phase 1 掩码重建预训练 + Phase 2 策略蒸馏与价值回归训练
+├── eval/       自动对弈评估与离线指标（top-1 一致率、value MSE）
+├── scripts/    人机对弈入口（终端 play_human.py + Flask 网页后端 web_play.py）
+│   └── web/    网页棋盘静态资源（index.html / app.js / style.css）
+└── checkpoints/ 模型权重目录（git 忽略，另行分发）
 ```
 
-引擎与模型/前端的边界：`game/` 只依赖 numpy，不 import torch、不进 HTTP；
-`player/` 只读 `GameState` 并返回落子点；网页服务只转发请求，页面是独立静态文件。
-胜负与合法性只在 `game.rules` 里实现一次。
+架构边界：`game/` 仅依赖 `numpy`，不依赖 `torch` 或 Web 框架；`player/players.py` 统一实现 `choose(game)` 接口；`scripts/web_play.py` 基于 Flask 平铺静态页面与 JSON API。
 
-## 快速开始
+## 环境安装与训练
 
 ```bash
 pip install -r requirements.txt
-python train/phase1_mask.py         # Phase 1 预训练
-python train/phase2_decision.py     # Phase 2 决策预训练（需 data/shards/*.npz）
+python train/phase1_mask.py         # Phase 1 掩码重建预训练
+python train/phase2_decision.py     # Phase 2 决策蒸馏训练（需 data/shards/selfplay/*.npz）
 ```
 
 ## 人机对弈
@@ -37,12 +34,12 @@ python train/phase2_decision.py     # Phase 2 决策预训练（需 data/shards/
 python scripts/play_human.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
     --human black --mcts 200 --no-forbidden
 
-# 网页棋盘（浏览器打开 http://127.0.0.1:8000/）
+# Flask 网页棋盘（浏览器打开 http://127.0.0.1:8000/）
 python scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
     --mcts 200 --no-forbidden --port 8000
 ```
 
-输入坐标 `行 列`（0–14），`u` 悔棋、`q` 认输；`--mcts 0` 为模型直出。
+终端对弈输入格式为 `行 列`（0–14），`u` 悔棋、`q` 认输；`--mcts 0` 表示模型直接落子。
 
 ## 模型权重
 
@@ -52,7 +49,7 @@ python scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
 - `phase2_tactical_aug_20261109.pt`：战术过采样版
 - `phase2_tactical_control_20261110.pt`：无过采样对照版
 
-权重文件不入库（`.gitignore` 排除），用 `huggingface_hub` 或浏览器下载后放到 `checkpoints/`。
+权重文件不入库（`.gitignore` 排除），下载后放到 `checkpoints/` 目录即可运行。
 
 ## 许可证
 

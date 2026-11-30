@@ -1,44 +1,38 @@
-"""模型输入契约：视角归一化 + 局面编码。
-
-模型与 MCTS 都从这里取输入，不再从 data.dataset（训练数据管线）取，
-避免推理侧依赖 torch.utils.data / npz 分片加载。
-"""
+"""模型输入预处理：视角归一化（我方=1，对方=2）与张量编码。"""
 import numpy as np
 import torch
 
-from game.constants import BLACK, WHITE, EMPTY  # noqa: F401  兼容旧导入
+from game.rules import BLACK, WHITE
 
 
 def side_to_move(board: np.ndarray) -> int:
-    """由子数推断行棋方：黑先，双方交替，黑子数 = 白子数则为黑方走。"""
+    """根据黑白子数量推断当前轮到谁行棋（黑先，数量相等轮黑方）。"""
     n_black = int((board == BLACK).sum())
     n_white = int((board == WHITE).sum())
-    return BLACK if n_black == n_white else WHITE
+    if n_black == n_white:
+        return BLACK
+    return WHITE
 
 
 def to_perspective(board: np.ndarray, player: int = None) -> np.ndarray:
-    """视角归一化（ISSUE-003）：转成「我方=1，对方=2」。
-
-    黑方走保持不变；白方走交换 1/2；空点与 MASK(3) 不变。
-    """
+    """将棋盘转换为当前行棋方视角：我方棋子统一记为 1，对手统一记为 2。"""
     if player is None:
         player = side_to_move(board)
     if player == BLACK:
-        return board
+        return board.copy()
+
     out = board.copy()
     out[board == BLACK] = WHITE
     out[board == WHITE] = BLACK
     return out
 
 
-def encode(state, legal_mask=None):
-    """把 GameState（-like）编码成 CPU 张量 (board, legal_mask)。
+def encode_game(game, legal_mask=None):
+    """将 Game 编码为模型输入张量 (board [1, 15, 15], legal [1, 225])。"""
+    persp_board = to_perspective(game.board, game.current_player)
+    board_tensor = torch.from_numpy(persp_board.astype(np.int64)).unsqueeze(0)
 
-    state 需要 .board / .player / .legal_mask()。调用方负责 .to(device)。
-    """
-    board = torch.from_numpy(
-        to_perspective(state.board, state.player).astype(np.int64))[None]
     if legal_mask is None:
-        legal_mask = state.legal_mask()
-    legal = torch.from_numpy(np.asarray(legal_mask, dtype=bool)[None])
-    return board, legal
+        legal_mask = game.legal_mask()
+    legal_tensor = torch.from_numpy(np.asarray(legal_mask, dtype=bool)).unsqueeze(0)
+    return board_tensor, legal_tensor
