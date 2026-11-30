@@ -2,6 +2,7 @@ torch>=2.0
 numpy
 tqdm
 pyyaml
+flask>=3.0
 matplotlib
 tensorboard
 Pillow
