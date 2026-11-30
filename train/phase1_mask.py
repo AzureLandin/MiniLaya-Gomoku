@@ -21,7 +21,7 @@ DEFAULT_NUM_WORKERS = 8
 
 def make_masked_sample(board, mask_ratio=DEFAULT_MASK_RATIO,
                        half_from_stones=True, perspective=True, rng=None):
-    """构造单条 Phase 1 训练样本：(被遮盖棋盘, 原始棋盘标签, 遮盖位置布尔掩码)。"""
+    """构造单条样本：(被遮盖棋盘, 原始棋盘标签, 遮盖位置布尔掩码)。"""
     if perspective:
         board = to_perspective(board)
 
@@ -39,7 +39,7 @@ def make_masked_sample(board, mask_ratio=DEFAULT_MASK_RATIO,
 
 
 class OnlineMaskDataset(Dataset):
-    """在线生成随机局面并做遮盖，无需提前准备数据分片。"""
+    """在线随机生成局面并做遮盖，无需预生成分片。"""
 
     def __init__(self, size, mask_ratio=DEFAULT_MASK_RATIO):
         self.size = size
@@ -55,7 +55,7 @@ class OnlineMaskDataset(Dataset):
 
 
 class ShardsMaskDataset(Dataset):
-    """从预生成的 npz 分片读取棋局局面，每次取样在线随机遮盖。"""
+    """从 npz 分片读取棋面，每次取样在线随机遮盖。"""
 
     def __init__(self, shard_paths, mask_ratio=DEFAULT_MASK_RATIO,
                  half_from_stones=True, perspective=True):
@@ -83,7 +83,6 @@ def train_phase1(model, device, steps=DEFAULT_STEPS, batch_size=DEFAULT_BATCH_SI
                  lr=DEFAULT_LR, log_every=200, save_path="checkpoints/phase1.pt",
                  amp=True, shard_dir=None, mask_ratio=DEFAULT_MASK_RATIO,
                  num_workers=DEFAULT_NUM_WORKERS):
-    """执行 Phase 1 掩码重建预训练。"""
     if shard_dir:
         shards = sorted(glob.glob(f"{shard_dir}/*.npz"))
         if not shards:
@@ -119,6 +118,7 @@ def train_phase1(model, device, steps=DEFAULT_STEPS, batch_size=DEFAULT_BATCH_SI
 
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
                 _, _, cell_logits = model(masked)
+                # 用布尔掩码只取出被遮盖格子的预测和真实标签，计算三分类交叉熵
                 masked_logits = cell_logits[mask_idx]
                 masked_labels = target.reshape(-1, BOARD_SIZE * BOARD_SIZE)[mask_idx]
                 loss = F.cross_entropy(masked_logits, masked_labels)

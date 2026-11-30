@@ -71,6 +71,7 @@ function drawBoard() {
   }
 }
 
+// 将鼠标点击的像素坐标换算为 15×15 交叉点行列
 function eventToGridCoord(event) {
   const rect = canvas.getBoundingClientRect();
   const x = (event.clientX - rect.left) * CANVAS_SIZE / rect.width;
@@ -106,6 +107,7 @@ async function refreshState() {
   updateView(state);
 }
 
+// 若对局未结束且轮到 AI，则请求后端落子并刷新界面
 async function requestAiMoveIfNeeded() {
   const state = await fetchState();
   if (state.over || state.current_player === humanColor) {
@@ -121,6 +123,7 @@ async function requestAiMoveIfNeeded() {
   updateView(result);
 }
 
+// 点击棋盘：换算格点，提交人类落子，成功后刷新界面并触发 AI 回应
 canvas.addEventListener('click', async (event) => {
   if (gameOver || isThinking) {
     return;
@@ -149,6 +152,7 @@ canvas.addEventListener('click', async (event) => {
   }
 });
 
+// 重开：读取选边并重置后端对局（人执白时立即由 AI 先下）
 document.getElementById('restart').onclick = async () => {
   humanColor = Number(document.getElementById('side').value);
   await postJson('/api/reset', {human: humanColor});
@@ -156,6 +160,7 @@ document.getElementById('restart').onclick = async () => {
   requestAiMoveIfNeeded();
 };
 
+// 悔棋：退回到轮到人类落子的局面
 document.getElementById('undo').onclick = async () => {
   if (isThinking) {
     return;

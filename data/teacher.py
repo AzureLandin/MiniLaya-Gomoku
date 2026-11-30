@@ -1,4 +1,4 @@
-"""Rapfi 老师引擎封装（Gomocup 协议）：常驻进程通信与自对弈数据生成。"""
+"""Rapfi 引擎封装（Gomocup 协议）：常驻进程通信与自对弈数据生成。"""
 import queue
 import subprocess
 import threading
@@ -17,7 +17,7 @@ VALUE_SCALE = 1000.0
 
 
 def parse_move(line: str) -> Optional[Move]:
-    """解析引擎返回的坐标行 'row,col'。"""
+    # 协议坐标行格式为 'row,col'
     parts = line.split(",")
     if len(parts) != 2:
         return None
@@ -33,7 +33,7 @@ def parse_move(line: str) -> Optional[Move]:
 
 
 def parse_eval(lines: Iterable[str]) -> Optional[float]:
-    """从引擎搜索日志中提取最后一个 Eval 评分。"""
+    # 协议日志行包含以 '|' 分隔的字段，例如 'Eval +123'
     val = None
     for line in lines:
         if "Eval" not in line:
@@ -131,7 +131,7 @@ class RapfiEngine:
                 return
 
     def best_move(self, stones: Sequence[Stone], timeout: Optional[float] = None):
-        """将棋盘落子序列发给引擎，返回 (最优坐标, 搜索日志行列表)。"""
+        """发送当前棋盘落子序列，返回 (最优坐标, 搜索日志行列表)。"""
         if timeout is None:
             timeout = self.search_timeout
         self._send("BOARD")
@@ -141,7 +141,7 @@ class RapfiEngine:
         return self._wait_for_move(timeout)
 
     def analyze(self, stones: Sequence[Stone], timeout: Optional[float] = None) -> dict:
-        """分析局面并返回最佳落子、one-hot 策略分布和归一化估值。"""
+        """分析局面，返回最佳落子、one-hot 策略分布与 tanh 归一化估值。"""
         best, lines = self.best_move(stones, timeout=timeout)
         raw_eval = parse_eval(lines)
 
@@ -162,7 +162,7 @@ class RapfiEngine:
         }
 
     def selfplay_game(self, max_moves: int = 80, opening: Optional[Sequence[Move]] = None) -> dict:
-        """让引擎自对弈一局，返回整局局面、策略标签、过程估值与回填终局胜负。"""
+        """引擎自对弈一局，返回整局局面、策略标签、过程估值与终局胜负。"""
         board = np.zeros((BOARD_SIZE, BOARD_SIZE), dtype=np.int8)
         stones: List[Stone] = []
         boards, colors, policies, evals = [], [], [], []
@@ -220,7 +220,6 @@ class RapfiEngine:
         }
 
     def close(self):
-        """向引擎发送退出指令并关闭子进程。"""
         try:
             self._send("END")
         except (BrokenPipeError, ValueError):

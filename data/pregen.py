@@ -12,7 +12,6 @@ from game.rules import BOARD_SIZE
 
 
 def generate_random_shards(total_positions, shard_size, out_dir, seed=0):
-    """批量生成随机合法局面并分片保存。"""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
@@ -39,7 +38,7 @@ def generate_random_shards(total_positions, shard_size, out_dir, seed=0):
 
 
 def _random_opening(rng, n_stones=3):
-    """在棋盘中心 7×7 区域随机选取不重复的前几手开局，避免对局重复。"""
+    """在中心 7×7 区域随机选取前几手开局，避免自对弈生成大量重复棋谱。"""
     center = BOARD_SIZE // 2
     opening = []
     used = set()
@@ -55,7 +54,6 @@ def _random_opening(rng, n_stones=3):
 def generate_selfplay_shards(n_games, shard_size, out_dir,
                              engine_path=DEFAULT_ENGINE, cwd=None,
                              max_moves=80, timeout_turn=100, threads=2, seed=0):
-    """驱动 Rapfi 自对弈并按 shard_size 切分保存训练分片。"""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)

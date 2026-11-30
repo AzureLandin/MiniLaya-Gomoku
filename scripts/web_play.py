@@ -1,6 +1,5 @@
 """网页人机对弈 Flask 后端服务。
 
-职责：加载模型权重、维护当前棋局全局状态、提供静态页面与 JSON 对弈接口。
 用法示例：
     python3 scripts/web_play.py --ckpt checkpoints/phase2_mixed_aug_20261109.pt \
         --mcts 200 --no-forbidden --port 8000
@@ -37,7 +36,6 @@ ai_player = None
 
 
 def configure(model, device, mcts_sims=0, cpuct=1.5, forbidden=True):
-    """初始化 AI 对手并重置棋局状态。"""
     global use_forbidden, human_color, game, ai_player
     use_forbidden = forbidden
     human_color = BLACK
@@ -49,7 +47,6 @@ def configure(model, device, mcts_sims=0, cpuct=1.5, forbidden=True):
 
 
 def status_message():
-    """生成网页顶部状态栏的提示文字。"""
     if game.winner in (BLACK, WHITE):
         prefix = "你赢了！" if game.winner == human_color else "AI 胜"
         return f"{prefix} ({WINNER_TEXT[game.winner]})"
@@ -62,7 +59,6 @@ def status_message():
 
 
 def make_response_data(ok=True, msg=None, undone=None):
-    """组装返回给前端的统一 JSON 响应体。"""
     data = game.snapshot()
     data["human"] = human_color
     data["msg"] = status_message() if msg is None else msg
@@ -74,20 +70,18 @@ def make_response_data(ok=True, msg=None, undone=None):
 
 @app.get("/")
 def index():
-    """返回棋盘首页 HTML。"""
     return app.send_static_file("index.html")
 
 
 @app.get("/api/state")
 def api_state():
-    """查询当前棋局状态。"""
     with lock:
         return jsonify(make_response_data())
 
 
 @app.post("/api/reset")
 def api_reset():
-    """重新开局，参数 {'human': 1 或 2}。"""
+    # 请求参数: {"human": 1 或 2}
     global game, human_color
     body = request.get_json(silent=True) or {}
     try:
@@ -103,7 +97,7 @@ def api_reset():
 
 @app.post("/api/play")
 def api_play():
-    """人类玩家落子，参数 {'r': row, 'c': col}。"""
+    # 请求参数: {"r": row, "c": col}
     body = request.get_json(silent=True) or {}
     if "r" not in body or "c" not in body:
         return jsonify({"ok": False, "msg": "缺少坐标参数"}), 400
@@ -124,7 +118,6 @@ def api_play():
 
 @app.post("/api/ai_move")
 def api_ai_move():
-    """触发 AI 思考并落子一步。"""
     with lock:
         ok = False
         if ai_player is not None and not game.is_over() and game.current_player != human_color:
@@ -136,7 +129,6 @@ def api_ai_move():
 
 @app.post("/api/undo")
 def api_undo():
-    """执行悔棋，回退到玩家待落子局面。"""
     with lock:
         undone = game.undo_to(human_color)
         return jsonify(make_response_data(ok=True, undone=undone))

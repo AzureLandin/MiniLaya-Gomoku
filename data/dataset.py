@@ -58,6 +58,7 @@ class GomokuDataset(Dataset):
 
         policy = self.policies[idx]
         if self.augment:
+            # 随机选旋转与翻转，并对棋盘和 15×15 策略图同步变换
             k = int(np.random.randint(4))
             flip = bool(np.random.randint(2))
             board = apply_symmetry(board, k, flip)
@@ -71,7 +72,6 @@ class GomokuDataset(Dataset):
 
 
 def save_shard(path, boards, policies, values, evals=None):
-    """将一批训练样本保存为压缩 npz 分片文件。"""
     payload = {
         "boards": np.asarray(boards, dtype=np.int8),
         "policies": np.asarray(policies, dtype=np.float32),

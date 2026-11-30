@@ -1,4 +1,4 @@
-"""自动对弈评估：让任意两个走子方对战多局并统计胜率。"""
+"""自动对弈评估：让两个走子方对战多局并统计胜率。"""
 import numpy as np
 
 from game.game import Game
@@ -9,9 +9,8 @@ def play_match(player_a, player_b, n_games=100,
                use_forbidden=False, swap_colors=False, opening=None, seed=None):
     """进行 n_games 局对弈，返回 (player_a 胜率, player_b 胜率, 平局率)。
 
-    参数：
-        swap_colors: 若为 True，奇数局互换黑白先后手，抵消先手优势。
-        opening:     可选随机开局函数 opening(rng) -> [(row, col), ...]。
+    swap_colors: 为 True 时奇数局互换黑白先后手，抵消先手优势。
+    opening:     可选开局函数 opening(rng)，返回开局落子坐标列表。
     """
     rng = np.random.default_rng(seed)
     wins_a = 0
@@ -19,6 +18,7 @@ def play_match(player_a, player_b, n_games=100,
     draws = 0
 
     for game_idx in range(n_games):
+        # 奇数局互换黑白时，最终胜负仍按传入的 player_a / player_b 归属统计
         swapped = swap_colors and (game_idx % 2 == 1)
         if swapped:
             black_player = player_b

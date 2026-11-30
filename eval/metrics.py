@@ -1,10 +1,10 @@
-"""离线评估指标：策略 top-1 一致率与局面估值均方误差（MSE）。"""
+"""离线评估指标：策略 top-1 一致率与局面估值 MSE。"""
 import torch
 import torch.nn.functional as F
 
 
 def top1_agreement(model, dataloader, device):
-    """计算模型预测的最佳落子与标签首选动作一致的比例。"""
+    """计算模型首选落子与标签首选动作一致的比例。"""
     model.eval()
     agree_count = 0
     total_count = 0
@@ -20,7 +20,7 @@ def top1_agreement(model, dataloader, device):
 
 
 def value_mse(model, dataloader, device):
-    """计算模型局面估值预测与标签价值之间的均方误差。"""
+    """计算模型估值预测与标签价值之间的均方误差。"""
     model.eval()
     squared_error = 0.0
     sample_count = 0

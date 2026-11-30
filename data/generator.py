@@ -20,7 +20,7 @@ def random_position(min_moves=1, max_moves=80, rng=None):
         idx = int(rng.integers(len(moves)))
         row, col = moves[idx]
         game.play(row, col)
-        # 若恰好分出胜负，则回退一手以保证返回局面仍可继续行棋
+        # 若恰好分出胜负，回退一手保证返回局面未终局
         if game.is_over():
             game.undo(steps=1)
             break
@@ -29,10 +29,10 @@ def random_position(min_moves=1, max_moves=80, rng=None):
 
 
 def mask_indices_priority(board_flat, mask_ratio=0.15, half_from_stones=True, rng=None):
-    """按「棋子优先」策略采样被遮盖的位置，返回 225 维布尔掩码。
+    """按棋子优先策略采样被遮盖的位置，返回 225 维布尔掩码。
 
-    因为空点占棋盘绝大多数，若全盘纯随机抽样，模型只需一直猜「空」即可拿高分。
-    因此一半掩码名额从有棋子的位置抽取，一半从其余格子抽取。
+    空点占棋盘绝大多数，若全盘纯随机抽样，模型只猜空点就能拿高准确率。
+    因此一半掩码名额从已有棋子的格子抽取，另一半从其余格子抽取。
     """
     if rng is None:
         rng = np.random.default_rng()

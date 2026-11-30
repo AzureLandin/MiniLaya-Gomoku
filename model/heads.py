@@ -1,10 +1,10 @@
-"""多任务决策头：落子策略（Policy）、局面估值（Value）与掩码重建（Mask）。"""
+"""多任务决策头：落子策略、局面估值与格子重建。"""
 import torch
 import torch.nn as nn
 
 
 class PolicyHead(nn.Module):
-    """策略头：从 [CLS] 向量预测 225 个落子位置的 logits。"""
+    """策略头：从 [CLS] 向量输出 225 个落子位置的 logits。"""
 
     def __init__(self, dim=512, hidden=256, n_actions=225):
         super().__init__()
@@ -20,7 +20,7 @@ class PolicyHead(nn.Module):
 
 
 class ValueHead(nn.Module):
-    """估值头：从 [CLS] 向量预测当前行棋方视角的胜率估值 [-1, 1]。"""
+    """估值头：从 [CLS] 向量输出当前行棋方视角的胜率估值 [-1, 1]。"""
 
     def __init__(self, dim=512, hidden=256):
         super().__init__()
@@ -36,7 +36,7 @@ class ValueHead(nn.Module):
 
 
 class MaskedCellHead(nn.Module):
-    """掩码重建头：Phase 1 预训练专用，预测每个格子的原始类别（空/黑/白）。"""
+    """掩码重建头：Phase 1 专用，预测每个格子的原始类别（空/黑/白三分类）。"""
 
     def __init__(self, dim=512, hidden=256, n_values=3):
         super().__init__()

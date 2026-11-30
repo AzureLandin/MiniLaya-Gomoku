@@ -1,4 +1,4 @@
-"""四类 AI 走子策略（按由弱到强排列）：随机、启发式、模型直出、MCTS 搜索。
+"""四类 AI 走子策略（由弱到强）：随机、启发式、模型直出、MCTS 搜索。
 
 所有类统一提供 choose(game) 方法：读取对局状态，返回合法落子 (row, col) 或 None。
 """
@@ -19,8 +19,6 @@ PATTERN_WEIGHT = {
 
 
 class RandomPlayer:
-    """随机合法落子对手（基线对比用）。"""
-
     name = "random"
 
     def __init__(self, seed=None):
@@ -37,14 +35,12 @@ class RandomPlayer:
 
 
 def _would_win(board, row, col, color):
-    """检查若在空点 (row, col) 落 color 子是否直接五连获胜。"""
     placed = board.copy()
     placed[row, col] = color
     return check_win(placed, row, col)
 
 
 def _line_score(board, row, col, color):
-    """估算 color 棋子在 (row, col) 落子后的四方向棋型总分。"""
     total = 0.0
     for dr, dc in DIRS:
         count = 1
@@ -90,7 +86,7 @@ def _candidate_moves(game, radius=2):
 
 
 class HeuristicPlayer:
-    """启发式对手：能赢直接落子 -> 必堵对手成五 -> 按棋型与中心距离打分。"""
+    """启发式对手：优先己方成五或堵对手四连，其余点按棋型与中心距离打分。"""
 
     name = "heuristic"
 
@@ -106,17 +102,17 @@ class HeuristicPlayer:
         me = game.current_player
         opp = opponent(me)
 
-        # 1. 若有直接成五的点，立即取胜
+        # 1. 己方一步成五，直接取胜
         for row, col in moves:
             if _would_win(board, row, col, me):
                 return (row, col)
 
-        # 2. 若对手下一步能成五，必须防守
+        # 2. 对手下一步能成五，必须先堵
         for row, col in moves:
             if _would_win(board, row, col, opp):
                 return (row, col)
 
-        # 3. 综合己方进攻分、防守分与中心偏好评分
+        # 3. 综合己方进攻分、防守分与中心偏好打分
         center = (BOARD_SIZE - 1) / 2
         best_move = moves[0]
         best_score = -1e9
@@ -132,7 +128,7 @@ class HeuristicPlayer:
 
 
 class ModelPlayer:
-    """神经网络直出对手：局面视角编码 -> 前向推理 -> 选最大概率或采样落子。"""
+    """神经网络直出对手：按当前行棋方视角编码棋盘并直接前向选点。"""
 
     name = "model"
 
@@ -155,6 +151,7 @@ class ModelPlayer:
         with torch.no_grad():
             logits, _, _ = self.model(board, legal_mask=legal)
 
+        # temperature<=0 贪心选最大概率，否则按温度采样
         if self.temperature <= 0:
             action = int(logits.argmax(dim=-1).item())
         else:
@@ -167,8 +164,6 @@ class ModelPlayer:
 
 
 class MCTSPlayer:
-    """MCTS 推理增强对手：用蒙特卡洛树搜索增强神经网络决策。"""
-
     name = "mcts"
 
     def __init__(self, model, device, n_simulations=200, c_puct=1.5, temperature=0.0):

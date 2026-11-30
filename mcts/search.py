@@ -10,7 +10,7 @@ N_CELLS = BOARD_SIZE * BOARD_SIZE
 
 
 class MCTSNode:
-    """蒙特卡洛搜索树节点，直接持有当前局面 Game 拷贝。"""
+    """蒙特卡洛搜索树节点，持有当前局面 Game 拷贝。"""
 
     def __init__(self, game: Game, prior=1.0, terminal=False, terminal_value=0.0):
         self.prior = prior
@@ -25,13 +25,12 @@ class MCTSNode:
         self.expanded = False
 
     def q_value(self):
-        """当前节点的平均价值（从本节点行棋方视角计算）。"""
         if self.visits == 0:
             return 0.0
         return self.value_sum / self.visits
 
     def child(self, action):
-        """按需惰性创建并返回落子动作对应的子节点。"""
+        """按需创建并返回落子动作对应的子节点。"""
         if action in self.children:
             return self.children[action]
 
@@ -43,7 +42,7 @@ class MCTSNode:
         if next_game.play(row, col):
             has_winner = next_game.winner != EMPTY
             is_terminal = next_game.is_over()
-            # 对上一手而言获胜，因此站在子节点（下一手行棋方）视角价值为 -1.0
+            # 上一手已经走完并胜出，所以站在子节点（下一手行棋方）视角价值为 -1.0
             terminal_value = -1.0 if has_winner else 0.0
             node = MCTSNode(
                 next_game,
@@ -68,7 +67,6 @@ class MCTS:
         self.n_simulations = n_simulations
 
     def _evaluate(self, node, legal_mask):
-        """调用神经网络评估当前节点，返回 (合法位置先验分布, 局面估值)。"""
         board, legal = encode_game(node.game, legal_mask)
         board = board.to(self.device)
         legal = legal.to(self.device)
@@ -117,6 +115,7 @@ class MCTS:
                 q_from_parent = -child.q_value()
                 child_visits = child.visits
 
+            # PUCT 公式：平均价值 + 探索项（先验越高、访问越少越优先）
             exploration = self.c_puct * node.priors[action] * sqrt_parent_visits / (1 + child_visits)
             score = q_from_parent + exploration
             if score > best_score:
@@ -125,14 +124,15 @@ class MCTS:
         return best_action
 
     def _backpropagate(self, path, value):
-        """第 4 步（回传）：沿搜索路径自底向上交替取反更新访问数与累计价值。"""
+        """第 4 步（回传）：沿搜索路径自底向上更新访问次数与累计价值。"""
+        # 路径上黑白交替，每回退一层视角取反
         for node in reversed(path):
             node.visits += 1
             node.value_sum += value
             value = -value
 
     def search(self, game: Game, temperature=0.0):
-        """从当前局面出发执行 n_simulations 次模拟，返回 225 维动作概率分布。"""
+        """从当前局面执行 n_simulations 次模拟，返回 225 维动作概率分布。"""
         if game.is_over():
             return np.zeros(N_CELLS, dtype=np.float32)
 
@@ -171,6 +171,7 @@ class MCTS:
         if visits.sum() == 0:
             return np.asarray(root.priors, dtype=np.float32)
 
+        # temperature<=0 取访问次数最多的动作，否则按访问次数幂次采样
         if temperature <= 0:
             probs = np.zeros(N_CELLS, dtype=np.float32)
             probs[int(visits.argmax())] = 1.0
@@ -180,7 +181,6 @@ class MCTS:
         return (scaled / scaled.sum()).astype(np.float32)
 
     def best_move(self, game: Game, temperature=0.0):
-        """搜索并返回最优落子坐标 (row, col)；无合法动作时返回 None。"""
         if game.is_over():
             return None
         probs = self.search(game, temperature=temperature)

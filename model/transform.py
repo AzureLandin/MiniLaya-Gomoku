@@ -1,4 +1,4 @@
-"""模型输入预处理：视角归一化（我方=1，对方=2）与张量编码。"""
+"""模型输入预处理：视角归一化与张量编码。"""
 import numpy as np
 import torch
 
@@ -6,7 +6,7 @@ from game.rules import BLACK, WHITE
 
 
 def side_to_move(board: np.ndarray) -> int:
-    """根据黑白子数量推断当前轮到谁行棋（黑先，数量相等轮黑方）。"""
+    # 黑先白后，黑白子数相等时轮黑方
     n_black = int((board == BLACK).sum())
     n_white = int((board == WHITE).sum())
     if n_black == n_white:
@@ -15,7 +15,7 @@ def side_to_move(board: np.ndarray) -> int:
 
 
 def to_perspective(board: np.ndarray, player: int = None) -> np.ndarray:
-    """将棋盘转换为当前行棋方视角：我方棋子统一记为 1，对手统一记为 2。"""
+    """将棋盘转为当前行棋方视角：我方记为 1，对手记为 2。"""
     if player is None:
         player = side_to_move(board)
     if player == BLACK:

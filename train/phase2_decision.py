@@ -18,19 +18,20 @@ DEFAULT_NUM_WORKERS = 8
 
 
 def compute_legal_mask(boards):
-    """根据棋盘空位生成 [B, 225] 合法位置掩码（True 表示可落子）。"""
     return boards.reshape(-1, BOARD_SIZE * BOARD_SIZE) == EMPTY
 
 
 def decision_loss(model, boards, policies, values, device, alpha=ALPHA, beta=BETA):
-    """计算单批样本的决策总损失：alpha * policy_loss + beta * value_loss。"""
+    """计算一个 batch 的联合决策损失（策略 KL 散度 + 估值 MSE）。"""
     boards = boards.to(device)
     policies = policies.to(device)
     values = values.to(device)
     legal = compute_legal_mask(boards)
 
+    # 传入空位掩码，避免模型把概率浪费在已有棋子的格子上
     policy_logits, value_pred, _ = model(boards, legal_mask=legal)
 
+    # 目标策略下限截断到 1e-8 防止 log(0)，batchmean 按样本数平均而非按 225 维平均
     log_probs = F.log_softmax(policy_logits, dim=-1)
     policy_loss = F.kl_div(log_probs, policies.clamp_min(1e-8), reduction="batchmean")
     value_loss = F.mse_loss(value_pred, values)
@@ -47,7 +48,6 @@ def train_phase2(model, shard_paths, device, epochs=DEFAULT_EPOCHS,
                  batch_size=DEFAULT_BATCH_SIZE, lr=DEFAULT_LR,
                  save_path="checkpoints/phase2.pt", amp=True, log_every=100,
                  augment=False, num_workers=DEFAULT_NUM_WORKERS):
-    """执行 Phase 2 策略蒸馏与价值回归训练。"""
     dataset = GomokuDataset(shard_paths, augment=augment)
     print(
         f"数据集: {len(dataset)} 局面, "
